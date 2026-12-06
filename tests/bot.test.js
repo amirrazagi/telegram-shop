@@ -1,0 +1,739 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import worker, { handleCallback, handleMessage } from "../src/index.js";
+import { texts } from "../src/i18n.js";
+import { SETTINGS_DEF } from "../src/settings-schema.js";
+import { BROADCAST_BATCH_SIZE } from "../src/admin.js";
+import { isValidImageRef, parseStrictInt, timingSafeEqual } from "../src/utils.js";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const SCHEMA_SQL = fs.readFileSync(path.join(ROOT, "schema.sql"), "utf8");
+const MIGRATION_SQL = fs.readFileSync(path.join(ROOT, "migrations/001_upgrade_v2.sql"), "utf8");
+
+/**
+ * Minimal Cloudflare D1 adapter backed by real in-memory SQLite (`node:sqlite`).
+ */
+function createMockD1(initialSql = SCHEMA_SQL) {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec("PRAGMA foreign_keys = ON;");
+  sqlite.exec(initialSql);
+
+  function makeStmt(sql, params = []) {
+    return {
+      bind(...args) {
+        return makeStmt(sql, args);
+      },
+      async first() {
+        const stmt = sqlite.prepare(sql);
+        const row = stmt.get(...params);
+        return row === undefined ? null : { ...row };
+      },
+      async all() {
+        const stmt = sqlite.prepare(sql);
+        const rows = stmt.all(...params).map((r) => ({ ...r }));
+        return { results: rows, success: true };
+      },
+      async run() {
+        const stmt = sqlite.prepare(sql);
+        const info = stmt.run(...params);
+        return {
+          success: true,
+          meta: {
+            changes: Number(info.changes ?? 0),
+            last_row_id: Number(info.lastInsertRowid ?? 0),
+          },
+        };
+      },
+    };
+  }
+
+  return {
+    sqlite,
+    prepare(sql) {
+      return makeStmt(sql);
+    },
+  };
+}
+
+/**
+ * Installs a mock Telegram Bot API fetch handler and captures all outgoing calls.
+ */
+function createHarness({ adminId = "100", blockedUsers = new Set(), failSendPhoto = false } = {}) {
+  const DB = createMockD1();
+  const calls = [];
+  let nextMsgId = 1000;
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    const method = String(url).split("/").pop();
+    const body = opts?.body ? JSON.parse(opts.body) : {};
+    calls.push({ method, body });
+
+    // Validate Telegram callback_data <= 64 UTF-8 bytes on EVERY outgoing keyboard!
+    const kb = body?.reply_markup?.inline_keyboard;
+    if (Array.isArray(kb)) {
+      for (const row of kb) {
+        for (const btn of row) {
+          if (btn.callback_data !== undefined) {
+            const byteLen = Buffer.byteLength(btn.callback_data, "utf8");
+            assert.ok(byteLen <= 64, `callback_data exceeds 64 bytes (${byteLen}): ${btn.callback_data}`);
+          }
+        }
+      }
+    }
+
+    if (method === "getMe") {
+      return Response.json({ ok: true, result: { id: 999999, is_bot: true, username: "demo_shop_bot" } });
+    }
+    if (blockedUsers.has(Number(body.chat_id))) {
+      return Response.json({ ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" }, { status: 403 });
+    }
+    if (method === "sendPhoto" && failSendPhoto) {
+      return Response.json({ ok: false, error_code: 400, description: "Bad Request: failed to get HTTP URL content" }, { status: 400 });
+    }
+    if (method === "sendPhoto" && body.caption && body.caption.length > 1024) {
+      return Response.json({ ok: false, error_code: 400, description: "Bad Request: message caption is too long" }, { status: 400 });
+    }
+    if (method === "sendMessage" || method === "sendPhoto") {
+      return Response.json({ ok: true, result: { message_id: ++nextMsgId, chat: { id: body.chat_id } } });
+    }
+    return Response.json({ ok: true, result: true });
+  };
+
+  const env = {
+    DB,
+    BOT_TOKEN: "123:TEST_TOKEN",
+    WEBHOOK_SECRET: "super_secret_token_123",
+    ADMIN_ID: adminId,
+    SHOP_NAME_FA: "فروشگاه تست 🛍️",
+    SHOP_NAME_EN: "Test Shop 🛍️",
+  };
+
+  return {
+    DB,
+    env,
+    calls,
+    clearCalls() {
+      calls.length = 0;
+    },
+    restore() {
+      globalThis.fetch = originalFetch;
+    },
+  };
+}
+
+function makeMsg(user, text, extra = {}) {
+  return {
+    message_id: 1,
+    from: { is_bot: false, language_code: "fa", ...user },
+    chat: { id: user.id, type: "private" },
+    text,
+    ...extra,
+  };
+}
+
+function makeCb(user, data, msgExtra = {}) {
+  return {
+    id: `cb_${Math.random().toString(36).slice(2, 8)}`,
+    from: { is_bot: false, language_code: "fa", ...user },
+    data,
+    message: {
+      message_id: 55,
+      chat: { id: user.id, type: "private" },
+      text: "prev",
+      ...msgExtra,
+    },
+  };
+}
+
+// ---------------- Static Integrity Tests ----------------
+
+test("i18n dictionaries have matching keys between fa and en", () => {
+  const faKeys = Object.keys(texts.fa).sort();
+  const enKeys = Object.keys(texts.en).sort();
+  assert.deepEqual(faKeys, enKeys);
+});
+
+test("SETTINGS_DEF codes and keys are all unique", () => {
+  const codes = new Set(SETTINGS_DEF.map((d) => d.code));
+  const keys = new Set(SETTINGS_DEF.map((d) => d.key));
+  assert.equal(codes.size, SETTINGS_DEF.length);
+  assert.equal(keys.size, SETTINGS_DEF.length);
+});
+
+test("utils: strict integer parsing & image validation & timingSafeEqual", () => {
+  assert.equal(parseStrictInt("120,000"), 120000);
+  assert.equal(parseStrictInt("۱۲۰٬۰۰۰"), 120000);
+  assert.equal(parseStrictInt("٥٠٠٠"), 5000);
+  assert.equal(parseStrictInt("120abc"), null);
+  assert.equal(parseStrictInt("-50"), null);
+  assert.equal(parseStrictInt(""), null);
+
+  assert.equal(isValidImageRef("https://example.com/pic.jpg"), true);
+  assert.equal(isValidImageRef("AgACAgQAAxkBAAIBZ2aBcDeFgHiJkLmNoPqRsTuVwXyZ"), true);
+  assert.equal(isValidImageRef("http://example.com/pic.jpg"), false);
+  assert.equal(isValidImageRef("javascript:alert(1)"), false);
+  assert.equal(isValidImageRef("not a url"), false);
+
+  assert.equal(timingSafeEqual("abc", "abc"), true);
+  assert.equal(timingSafeEqual("abc", "abd"), false);
+  assert.equal(timingSafeEqual("abc", "ab"), false);
+});
+
+// ---------------- Schema Idempotency & v1 Migration ----------------
+
+test("schema.sql is idempotent (re-running never duplicates demo products)", async () => {
+  const db = createMockD1();
+  db.sqlite.exec(SCHEMA_SQL);
+  db.sqlite.exec(SCHEMA_SQL);
+  const row = await db.prepare("SELECT COUNT(*) AS c FROM products").first();
+  assert.equal(row.c, 3);
+});
+
+test("migrations/001_upgrade_v2.sql cleanly upgrades a populated v1 database", async () => {
+  const v1Sql = `
+    CREATE TABLE users (
+      id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, last_name TEXT,
+      language_code TEXT DEFAULT 'fa', is_blocked INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      last_seen_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE products (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name_fa TEXT NOT NULL, name_en TEXT NOT NULL,
+      description_fa TEXT DEFAULT '', description_en TEXT DEFAULT '',
+      price INTEGER NOT NULL DEFAULT 0, image_url TEXT DEFAULT '',
+      stock INTEGER DEFAULT 9999, is_active INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE orders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
+      quantity INTEGER NOT NULL DEFAULT 1, total_price INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending', created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE user_state (
+      user_id INTEGER PRIMARY KEY, state TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0,
+      data TEXT DEFAULT '{}', updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO users (id, username, first_name, language_code) VALUES (42, 'olduser', 'Ali', 'fa');
+    INSERT INTO products (name_fa, name_en, price, stock) VALUES ('قدیمی', 'Old', 50000, 10);
+    INSERT INTO orders (user_id, product_id, quantity, total_price, status) VALUES (42, 1, 1, 50000, 'paid');
+  `;
+  const db = createMockD1(v1Sql);
+  db.sqlite.exec(MIGRATION_SQL);
+
+  const u = await db.prepare("SELECT * FROM users WHERE id = 42").first();
+  assert.equal(u.lang_selected, 1);
+  assert.equal(u.visit_count, 2);
+  assert.equal(u.wallet_balance, 0);
+  assert.equal(u.is_banned, 0);
+
+  const o = await db.prepare("SELECT * FROM orders WHERE id = 1").first();
+  assert.equal(o.payment_method, "manual");
+  assert.equal(o.referral_rewarded, 0);
+  assert.equal(o.refunded, 0);
+});
+
+// ---------------- Security Tests ----------------
+
+test("Worker security: fail-closed /webhook, POST-only header /set-webhook, minimal /", async () => {
+  const h = createHarness();
+  try {
+    // Minimal home page & health
+    const home = await worker.fetch(new Request("https://bot.example/"), h.env);
+    assert.equal(await home.text(), "OK");
+
+    const health = await worker.fetch(new Request("https://bot.example/health"), h.env);
+    assert.deepEqual(await health.json(), { ok: true });
+
+    // /webhook fails closed if WEBHOOK_SECRET is missing
+    const envNoSecret = { ...h.env, WEBHOOK_SECRET: "" };
+    const rMissing = await worker.fetch(
+      new Request("https://bot.example/webhook", { method: "POST", body: "{}" }),
+      envNoSecret
+    );
+    assert.equal(rMissing.status, 500);
+
+    // /webhook rejects wrong secret
+    const rBad = await worker.fetch(
+      new Request("https://bot.example/webhook", {
+        method: "POST",
+        headers: { "x-telegram-bot-api-secret-token": "wrong" },
+        body: "{}",
+      }),
+      h.env
+    );
+    assert.equal(rBad.status, 401);
+
+    // /set-webhook rejects GET (no secret in URL query string!)
+    const rGet = await worker.fetch(new Request("https://bot.example/set-webhook?secret=super_secret_token_123"), h.env);
+    assert.equal(rGet.status, 405);
+
+    // /set-webhook succeeds with POST + x-setup-secret
+    const rPost = await worker.fetch(
+      new Request("https://bot.example/set-webhook", {
+        method: "POST",
+        headers: { "x-setup-secret": "super_secret_token_123" },
+      }),
+      h.env
+    );
+    assert.equal(rPost.status, 200);
+    assert.ok(h.calls.some((c) => c.method === "setWebhook"));
+  } finally {
+    h.restore();
+  }
+});
+
+// ---------------- Bug Fix Tests ----------------
+
+test("Bug fix: language selection answers callback query ONLY ONCE and shows welcome_new", async () => {
+  const h = createHarness();
+  try {
+    const user = { id: 201, first_name: "Sara" };
+    await handleMessage(h.env, makeMsg(user, "/start"));
+    assert.equal(h.calls.length, 1);
+    assert.match(h.calls[0].body.text, /زبان/);
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(user, "lang:en"));
+    const answers = h.calls.filter((c) => c.method === "answerCallbackQuery");
+    assert.equal(answers.length, 1, "answerCallbackQuery must be called exactly once");
+    const edit = h.calls.find((c) => c.method === "editMessageText");
+    assert.match(edit.body.text, /Hello Sara!/); // welcome_new, NOT welcome_back!
+  } finally {
+    h.restore();
+  }
+});
+
+test("Bug fix: photo product callbacks send new text message before deleting photo (no editMessageText crash)", async () => {
+  const h = createHarness();
+  try {
+    await h.DB.prepare("UPDATE products SET image_url = 'https://cdn.example/p1.jpg' WHERE id = 1").run();
+    const user = { id: 202, first_name: "Reza" };
+    await handleMessage(h.env, makeMsg(user, "/start fa"));
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(user, "prod:1"));
+    assert.equal(h.calls[1].method, "sendPhoto");
+    assert.equal(h.calls[2].method, "deleteMessage"); // deleted AFTER sendPhoto succeeded!
+
+    // Now click "Buy" (`ord:1:1`) on that PHOTO message
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(user, "ord:1:1", { text: undefined, photo: [{ file_id: "abc" }], caption: "cap" }));
+    assert.ok(!h.calls.some((c) => c.method === "editMessageText"), "Must NOT call editMessageText on a photo message");
+    const sendIdx = h.calls.findIndex((c) => c.method === "sendMessage");
+    const delIdx = h.calls.findIndex((c) => c.method === "deleteMessage");
+    assert.ok(sendIdx !== -1 && delIdx > sendIdx, "Must send new text message BEFORE deleting old photo");
+  } finally {
+    h.restore();
+  }
+});
+
+test("Bug fix: broken product photo URL falls back to text view without deleting previous menu", async () => {
+  const h = createHarness({ failSendPhoto: true });
+  try {
+    await h.DB.prepare("UPDATE products SET image_url = 'https://broken.example/404.jpg' WHERE id = 1").run();
+    const user = { id: 203, first_name: "Mina" };
+    await handleMessage(h.env, makeMsg(user, "/start en"));
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(user, "prod:1"));
+    assert.ok(h.calls.some((c) => c.method === "sendPhoto"));
+    assert.ok(!h.calls.some((c) => c.method === "deleteMessage"), "Old message must NOT be deleted when sendPhoto fails");
+    const fallback = h.calls.find((c) => c.method === "editMessageText");
+    assert.ok(fallback);
+    assert.match(fallback.body.text, /Sample Product 1/);
+  } finally {
+    h.restore();
+  }
+});
+
+test("Bug fix: English order confirm & orders list have NO hardcoded Persian تومان or ؟", async () => {
+  const h = createHarness();
+  try {
+    const user = { id: 204, first_name: "John", language_code: "en" };
+    await handleMessage(h.env, makeMsg(user, "/start en"));
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(user, "ord:1:2"));
+    const edit = h.calls.find((c) => c.method === "editMessageText");
+    assert.doesNotMatch(edit.body.text, /تومان|؟/);
+    assert.match(edit.body.text, /200,000 Toman/);
+  } finally {
+    h.restore();
+  }
+});
+
+test("Bug fix: /cancel reports nothing_to_cancel when no flow is active", async () => {
+  const h = createHarness();
+  try {
+    const user = { id: 205, first_name: "Nima" };
+    await handleMessage(h.env, makeMsg(user, "/start fa"));
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(user, "/cancel"));
+    assert.match(h.calls[0].body.text, /عملیات جاری‌ای برای لغو وجود ندارد/);
+  } finally {
+    h.restore();
+  }
+});
+
+// ---------------- Profile & Referral Tests ----------------
+
+test("Profile & Referrals: invite link generation, signup bonus, self/repeat guards & purchase commission", async () => {
+  const h = createHarness();
+  try {
+    const alice = { id: 301, first_name: "Alice", username: "alice_dev", language_code: "en" };
+    const bob = { id: 302, first_name: "Bob", username: "bob_buyer", language_code: "fa" };
+
+    // Alice joins & visits referral page -> getMe auto-caches bot username
+    await handleMessage(h.env, makeMsg(alice, "/start en"));
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(alice, "menu:ref"));
+    const refMsg = h.calls.find((c) => c.method === "editMessageText");
+    assert.match(refMsg.body.text, /https:\/\/t\.me\/demo_shop_bot\?start=ref_301/);
+
+    // Self-referral must be ignored
+    await handleMessage(h.env, makeMsg(alice, "/start ref_301"));
+    const aliceSelf = await h.DB.prepare("SELECT referred_by, wallet_balance FROM users WHERE id = 301").first();
+    assert.equal(aliceSelf.referred_by, null);
+    assert.equal(aliceSelf.wallet_balance, 0);
+
+    // Bob joins using Alice's invite link (BEFORE choosing language!)
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(bob, "/start ref_301"));
+    const bobRow = await h.DB.prepare("SELECT referred_by FROM users WHERE id = 302").first();
+    assert.equal(bobRow.referred_by, 301);
+
+    // Default signup bonus is 5,000 -> Alice gets +5,000 & notification in English!
+    const aliceAfter = await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 301").first();
+    assert.equal(aliceAfter.wallet_balance, 5000);
+    const notifyAlice = h.calls.find((c) => c.method === "sendMessage" && c.body.chat_id === 301);
+    assert.ok(notifyAlice);
+    assert.match(notifyAlice.body.text, /New Referral/);
+    assert.match(notifyAlice.body.text, /\+5,000 Toman/);
+
+    // Existing user Bob clicking another link must NOT double-credit or change referrer
+    await handleMessage(h.env, makeMsg(bob, "/start ref_301"));
+    const aliceStill = await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 301").first();
+    assert.equal(aliceStill.wallet_balance, 5000);
+
+    // Bob buys Sample Product 1 (100,000) via manual order -> admin approves -> Alice gets 5% = 5,000 commission!
+    await handleCallback(h.env, makeCb(bob, "lang:fa"));
+    await handleCallback(h.env, makeCb(bob, "cfm:1:1:m:nonce001"));
+    const admin = { id: 100, first_name: "Admin" };
+    await handleMessage(h.env, makeMsg(admin, "/start fa"));
+    await handleCallback(h.env, makeCb(admin, "adm:opay:1"));
+
+    // Repeat approve must NOT double-pay commission!
+    await handleCallback(h.env, makeCb(admin, "adm:opay:1"));
+
+    const aliceFinal = await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 301").first();
+    assert.equal(aliceFinal.wallet_balance, 10000); // 5,000 signup + 5,000 commission
+
+    // Profile displays referral count & earnings
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(alice, "menu:profile"));
+    const prof = h.calls.find((c) => c.method === "editMessageText");
+    assert.match(prof.body.text, /10,000 Toman/);
+    assert.match(prof.body.text, /Referrals: <b>1<\/b>/);
+  } finally {
+    h.restore();
+  }
+});
+
+// ---------------- Wallet Top-up, Purchase, Idempotency & Refund ----------------
+
+test("Wallet: top-up with receipt photo, double-approve guard, instant purchase, stock decrement, nonce guard & cancel refund", async () => {
+  const h = createHarness();
+  try {
+    const admin = { id: 100, first_name: "Boss" };
+    const buyer = { id: 401, first_name: "Kian" };
+    await handleMessage(h.env, makeMsg(admin, "/start fa"));
+    await handleMessage(h.env, makeMsg(buyer, "/start fa"));
+
+    // Buyer starts custom top-up with Persian digits
+    await handleCallback(h.env, makeCb(buyer, "wal:custom"));
+    await handleMessage(h.env, makeMsg(buyer, "۵۰۰٬۰۰۰"));
+    // Sends photo receipt (with no `text` field!)
+    h.clearCalls();
+    await handleMessage(
+      h.env,
+      makeMsg(buyer, undefined, {
+        text: undefined,
+        caption: "کد پیگیری 987654",
+        photo: [{ file_id: "small_id" }, { file_id: "AgACAgQAAxkBAAIBReceiptPhotoId123456" }],
+      })
+    );
+    assert.ok(h.calls.some((c) => c.method === "sendPhoto" && String(c.body.chat_id) === "100"));
+
+    // Admin approves twice (second MUST be rejected as already reviewed!)
+    await handleCallback(h.env, makeCb(admin, "adm:tapp:1"));
+    await handleCallback(h.env, makeCb(admin, "adm:tapp:1"));
+    let u = await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 401").first();
+    assert.equal(u.wallet_balance, 500000);
+
+    // Buyer pays for 2x Product 1 (2 * 100,000 = 200,000) via wallet with nonce `deadbeef`
+    await handleCallback(h.env, makeCb(buyer, "cfm:1:2:w:deadbeef"));
+    // Double-tap with same nonce MUST be ignored!
+    await handleCallback(h.env, makeCb(buyer, "cfm:1:2:w:deadbeef"));
+
+    u = await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 401").first();
+    const p1 = await h.DB.prepare("SELECT stock FROM products WHERE id = 1").first();
+    const orderCount = await h.DB.prepare("SELECT COUNT(*) AS c FROM orders").first();
+    assert.equal(u.wallet_balance, 300000);
+    assert.equal(p1.stock, 98); // started at 100
+    assert.equal(orderCount.c, 1);
+
+    // Admin cancels paid order WITH refund -> restores stock AND refunds 200,000!
+    await handleCallback(h.env, makeCb(admin, "adm:ocanr:1"));
+    // Double cancel must NOT double refund!
+    await handleCallback(h.env, makeCb(admin, "adm:ocanr:1"));
+
+    u = await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 401").first();
+    const p1After = await h.DB.prepare("SELECT stock FROM products WHERE id = 1").first();
+    assert.equal(u.wallet_balance, 500000);
+    assert.equal(p1After.stock, 100);
+
+    // Real stats revenue must be 0 because the only order was cancelled
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:stats"));
+    const statsMsg = h.calls.find((c) => c.method === "editMessageText");
+    assert.match(statsMsg.body.text, /درآمد واقعی \(پرداخت‌شده\): <b>0 تومان<\/b>/);
+  } finally {
+    h.restore();
+  }
+});
+
+// ---------------- Admin Full Customization & Product Editing ----------------
+
+test("Admin Panel: edit settings dynamically, edit product fields, toggle wallet/maintenance, manage user wallet & ban", async () => {
+  const h = createHarness();
+  try {
+    const admin = { id: 100, first_name: "Boss" };
+    const user = { id: 501, first_name: "Tara", username: "tara_x" };
+    await handleMessage(h.env, makeMsg(admin, "/start fa"));
+    await handleMessage(h.env, makeMsg(user, "/start fa"));
+
+    // Change shop name & currency & card number from Admin Panel
+    await handleCallback(h.env, makeCb(admin, "adm:sete:snf"));
+    await handleMessage(h.env, makeMsg(admin, "دیجی‌شاپ <جدید>"));
+    await handleCallback(h.env, makeCb(admin, "adm:sete:cf"));
+    await handleMessage(h.env, makeMsg(admin, "تتر"));
+    await handleCallback(h.env, makeCb(admin, "adm:sete:pc"));
+    await handleMessage(h.env, makeMsg(admin, "6037-9911-2222-3333"));
+
+    // User opens main menu -> sees updated escaped shop name!
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(user, "/start"));
+    assert.match(h.calls[0].body.text, /دیجی‌شاپ &lt;جدید&gt;/);
+
+    // Toggle maintenance mode ON -> blocks user, allows admin
+    await handleCallback(h.env, makeCb(admin, "adm:sett:mm"));
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(user, "/profile"));
+    assert.match(h.calls[0].body.text, /به‌روزرسانی/);
+
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(admin, "/admin"));
+    assert.match(h.calls[0].body.text, /پنل مدیریت/);
+
+    // Turn maintenance OFF
+    await handleCallback(h.env, makeCb(admin, "adm:sett:mm"));
+
+    // Admin adds a new product with direct photo upload (rejecting invalid price "120abc" first)
+    await handleCallback(h.env, makeCb(admin, "adm:add"));
+    await handleMessage(h.env, makeMsg(admin, "اشتراک ویژه"));
+    await handleMessage(h.env, makeMsg(admin, "VIP Plan"));
+    await handleMessage(h.env, makeMsg(admin, "توضیح فارسی"));
+    await handleMessage(h.env, makeMsg(admin, "English desc"));
+    await handleMessage(h.env, makeMsg(admin, "120abc")); // rejected!
+    await handleMessage(h.env, makeMsg(admin, "۷۵٬۰۰۰")); // Persian digits accepted!
+    await handleMessage(h.env, makeMsg(admin, "15")); // stock
+    await handleMessage(
+      h.env,
+      makeMsg(admin, undefined, {
+        text: undefined,
+        photo: [{ file_id: "AgACAgQAAxkBAAIBVipPhotoFileId123456" }],
+      })
+    );
+    const added = await h.DB.prepare("SELECT * FROM products WHERE id = 4").first();
+    assert.equal(added.name_fa, "اشتراک ویژه");
+    assert.equal(added.price, 75000);
+    assert.equal(added.stock, 15);
+    assert.equal(added.image_url, "AgACAgQAAxkBAAIBVipPhotoFileId123456");
+
+    // Admin edits product price
+    await handleCallback(h.env, makeCb(admin, "adm:pe:4:pr"));
+    await handleMessage(h.env, makeMsg(admin, "80000"));
+    const edited = await h.DB.prepare("SELECT price FROM products WHERE id = 4").first();
+    assert.equal(edited.price, 80000);
+
+    // Admin credits & debits user wallet
+    await handleCallback(h.env, makeCb(admin, "adm:uadd:501"));
+    await handleMessage(h.env, makeMsg(admin, "50000\nهدیه خوش‌آمد"));
+    let u = await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 501").first();
+    assert.equal(u.wallet_balance, 50000);
+
+    // Debit exceeding balance must fail cleanly
+    await handleCallback(h.env, makeCb(admin, "adm:usub:501"));
+    await handleMessage(h.env, makeMsg(admin, "99999"));
+    u = await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 501").first();
+    assert.equal(u.wallet_balance, 50000);
+    await handleMessage(h.env, makeMsg(admin, "20000\nتعدیل"));
+    u = await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 501").first();
+    assert.equal(u.wallet_balance, 30000);
+
+    // Admin bans user -> user rejected on message
+    await handleCallback(h.env, makeCb(admin, "adm:uban:501"));
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(user, "/start"));
+    assert.match(h.calls[0].body.text, /مسدود/);
+  } finally {
+    h.restore();
+  }
+});
+
+// ---------------- Safe Batched Broadcast Tests ----------------
+
+test("Broadcast: escapes HTML chars, marks 403 users as is_blocked=1, and batches > BROADCAST_BATCH_SIZE users", async () => {
+  const blockedId = 1005;
+  const h = createHarness({ blockedUsers: new Set([blockedId]) });
+  try {
+    const admin = { id: 100, first_name: "Boss" };
+    await handleMessage(h.env, makeMsg(admin, "/start fa"));
+
+    // Insert 35 users (> BROADCAST_BATCH_SIZE = 30)
+    const totalUsers = BROADCAST_BATCH_SIZE + 5;
+    for (let i = 1; i <= totalUsers; i++) {
+      await h.DB.prepare("INSERT INTO users (id, first_name, language_code) VALUES (?, ?, 'fa')")
+        .bind(1000 + i, `U${i}`)
+        .run();
+    }
+
+    await handleCallback(h.env, makeCb(admin, "adm:bc"));
+    await handleMessage(h.env, makeMsg(admin, "تخفیف <50% برای شما & دوستان!"));
+
+    // Batch 1 (30 users)
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:bcsend"));
+    const sent1 = h.calls.filter((c) => c.method === "sendMessage" && c.body.chat_id >= 1001);
+    assert.equal(sent1.length, BROADCAST_BATCH_SIZE);
+    assert.equal(sent1[0].body.text, "تخفیف &lt;50% برای شما &amp; دوستان!");
+
+    // Blocked user marked is_blocked = 1
+    const blk = await h.DB.prepare("SELECT is_blocked FROM users WHERE id = ?").bind(blockedId).first();
+    assert.equal(blk.is_blocked, 1);
+
+    // Progress message prompts to send remaining 5
+    const progress = h.calls.find((c) => c.method === "editMessageText");
+    assert.match(progress.body.text, /باقی‌مانده: <b>5<\/b>/);
+
+    // Batch 2 (remaining 5 users)
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:bcnext"));
+    const sent2 = h.calls.filter((c) => c.method === "sendMessage" && c.body.chat_id >= 1001);
+    assert.equal(sent2.length, 5);
+    const done = h.calls.find((c) => c.method === "editMessageText");
+    assert.match(done.body.text, /ارسال همگانی کامل شد/);
+  } finally {
+    h.restore();
+  }
+});
+
+// ---------------- Additional Edge-Case Tests ----------------
+
+test("Edge cases: Persian user search, non-admin auth guard, safe product delete, wallet instant referral commission & caption cap", async () => {
+  const h = createHarness();
+  try {
+    const admin = { id: 100, first_name: "Admin" };
+    const ali = { id: 601, first_name: "علی", username: "ali_user" };
+    const sara = { id: 602, first_name: "سارا", username: "sara_user" };
+    await handleMessage(h.env, makeMsg(admin, "/start fa"));
+    await handleMessage(h.env, makeMsg(ali, "/start fa"));
+    await handleMessage(h.env, makeMsg(sara, "/start ref_601"));
+    await handleCallback(h.env, makeCb(sara, "lang:fa"));
+
+    // Non-admin attempting admin callback is rejected
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(ali, "adm:stats"));
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.calls[0].method, "answerCallbackQuery");
+    assert.equal(h.calls[0].body.show_alert, true);
+
+    // Group chat messages are ignored
+    h.clearCalls();
+    await handleMessage(h.env, {
+      message_id: 9,
+      from: { id: 601, is_bot: false, first_name: "علی" },
+      chat: { id: -100999, type: "supergroup" },
+      text: "/start",
+    });
+    assert.equal(h.calls.length, 0);
+
+    // Persian name search matches ONLY سارا, NOT علی!
+    await handleCallback(h.env, makeCb(admin, "adm:usearch"));
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(admin, "سارا"));
+    const kbRows = h.calls[0].body.reply_markup.inline_keyboard;
+    const hitButtons = kbRows.flat().filter((b) => b.callback_data?.startsWith("adm:u:"));
+    assert.equal(hitButtons.length, 1);
+    assert.equal(hitButtons[0].callback_data, "adm:u:602");
+
+    // Credit Sara's wallet & test instant wallet purchase referral commission (5% of 100,000 = 5,000)
+    await h.DB.prepare("UPDATE users SET wallet_balance = 150000 WHERE id = 602").run();
+    await handleCallback(h.env, makeCb(sara, "cfm:1:1:w:inst0001"));
+    const aliBal = await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 601").first();
+    assert.equal(aliBal.wallet_balance, 10000); // 5,000 signup + 5,000 instant wallet commission
+
+    // Insufficient wallet balance leaves stock & wallet untouched
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(sara, "cfm:2:1:w:inst0002")); // 250,000 > 50,000 remaining
+    const p2 = await h.DB.prepare("SELECT stock FROM products WHERE id = 2").first();
+    assert.equal(p2.stock, 50);
+    const saraBal = await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 602").first();
+    assert.equal(saraBal.wallet_balance, 50000);
+
+    // Safe delete: product 1 HAS an order -> cannot delete; product 3 has NO orders -> deleted!
+    await handleCallback(h.env, makeCb(admin, "adm:pdelc:1"));
+    assert.ok(await h.DB.prepare("SELECT id FROM products WHERE id = 1").first());
+    await handleCallback(h.env, makeCb(admin, "adm:pdelc:3"));
+    assert.equal(await h.DB.prepare("SELECT id FROM products WHERE id = 3").first(), null);
+
+    // Very long HTML-entity-heavy description on photo product stays <= 1024 chars!
+    await h.DB.prepare("UPDATE products SET image_url = 'https://cdn.example/big.jpg', description_fa = ? WHERE id = 2")
+      .bind("&".repeat(500))
+      .run();
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(sara, "prod:2"));
+    const photoCall = h.calls.find((c) => c.method === "sendPhoto");
+    assert.ok(photoCall);
+    assert.ok(photoCall.body.caption.length <= 1024, `caption length ${photoCall.body.caption.length} > 1024`);
+
+    // Top-up rejection leaves balance unchanged
+    await handleCallback(h.env, makeCb(sara, "wal:amt:50000"));
+    await handleMessage(h.env, makeMsg(sara, "fake tracking 000"));
+    await handleCallback(h.env, makeCb(admin, "adm:trej:1"));
+    const saraAfterRej = await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 602").first();
+    assert.equal(saraAfterRej.wallet_balance, 50000);
+    const reqRow = await h.DB.prepare("SELECT status FROM topup_requests WHERE id = 1").first();
+    assert.equal(reqRow.status, "rejected");
+  } finally {
+    h.restore();
+  }
+});
+
+test("All static t(lang, 'key') calls reference valid i18n keys", () => {
+  const files = ["index", "views", "admin", "keyboards", "settings-schema", "telegram", "db"];
+  const missing = [];
+  for (const name of files) {
+    const src = fs.readFileSync(path.join(ROOT, "src", `${name}.js`), "utf8");
+    for (const m of src.matchAll(/\bt\([^,]+,\s*"([a-z0-9_]+)"/g)) {
+      if (!(m[1] in texts.fa)) missing.push(`${name}.js: ${m[1]}`);
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
