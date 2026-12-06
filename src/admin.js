@@ -563,7 +563,7 @@ async function showSettingsGroup(env, settings, chatId, lang, groupId, sourceMsg
   if (!group) return showSettingsHub(env, chatId, lang, sourceMsg);
 
   const defs = SETTINGS_DEF.filter((d) => d.group === groupId);
-  const lines = [`⚙️ <b>${t(lang, group.labelKey)}</b>`, ""];
+  const lines = [`⚙️ <b>${esc(t(lang, group.labelKey))}</b>`, ""];
   const rows = [];
 
   for (const def of defs) {
@@ -571,11 +571,11 @@ async function showSettingsGroup(env, settings, chatId, lang, groupId, sourceMsg
     const lbl = settingLabel(def, lang);
     if (def.type === "bool") {
       const on = val === "1";
-      lines.push(`• ${lbl}: <b>${on ? "✅ ON" : "❌ OFF"}</b>`);
+      lines.push(`• ${esc(lbl)}: <b>${on ? "✅ ON" : "❌ OFF"}</b>`);
       rows.push([{ text: `${on ? "✅" : "❌"} ${lbl}`, callback_data: `adm:sett:${def.code}` }]);
     } else {
       const preview = val ? esc(truncate(val.replace(/\s+/g, " "), 40)) : `<i>${t(lang, "setting_default_tag")}</i>`;
-      lines.push(`• ${lbl}: ${preview}`);
+      lines.push(`• ${esc(lbl)}: ${preview}`);
       rows.push([{ text: `✏️ ${lbl}`, callback_data: `adm:sete:${def.code}` }]);
     }
   }
@@ -668,7 +668,7 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
   }
 
   if (data === "adm:stats") {
-    await answerCb();
+    await answerCb("🔄");
     return showAdminStats(env, settings, chatId, lang, sourceMsg);
   }
 

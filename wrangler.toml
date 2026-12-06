@@ -9,7 +9,7 @@ workers_dev = true
 # --- Cloudflare D1 Database ---
 [[d1_databases]]
 binding = "DB"
-database_name = "telegram-shop-bot"
+database_name = "mrc-db"
 database_id = "a64a906d-5911-4829-a0ee-ed772ca002f6"
 
 # --- Required Secrets (set in Cloudflare Dashboard or `wrangler secret put`) ---

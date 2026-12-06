@@ -20,6 +20,21 @@ export function isNotModifiedError(resData) {
   return resData?.error_code === 400 && desc.includes("message is not modified");
 }
 
+export function isHtmlParseError(resData) {
+  const desc = String(resData?.description || "").toLowerCase();
+  return resData?.error_code === 400 && desc.includes("can't parse entities");
+}
+
+export function stripHtmlTags(html) {
+  return String(html ?? "")
+    .replace(/<[^>]+>/g, "")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&amp;", "&");
+}
+
 export function isMediaMessage(msg) {
   return Boolean(msg && (msg.photo || msg.video || msg.document || msg.animation || msg.audio));
 }
@@ -47,35 +62,53 @@ export async function tg(env, method, payload = {}) {
   return data;
 }
 
-export function sendMessage(env, chatId, text, extra = {}) {
-  return tg(env, "sendMessage", {
+export async function sendMessage(env, chatId, text, extra = {}) {
+  const payload = {
     chat_id: chatId,
     text,
     parse_mode: "HTML",
     disable_web_page_preview: true,
     ...extra,
-  });
+  };
+  const res = await tg(env, "sendMessage", payload);
+  if (isHtmlParseError(res)) {
+    const { parse_mode: _pm, ...plain } = payload;
+    return tg(env, "sendMessage", { ...plain, text: stripHtmlTags(text) });
+  }
+  return res;
 }
 
-export function sendPhoto(env, chatId, photo, caption, extra = {}) {
-  return tg(env, "sendPhoto", {
+export async function sendPhoto(env, chatId, photo, caption, extra = {}) {
+  const payload = {
     chat_id: chatId,
     photo,
     caption,
     parse_mode: "HTML",
     ...extra,
-  });
+  };
+  const res = await tg(env, "sendPhoto", payload);
+  if (isHtmlParseError(res)) {
+    const { parse_mode: _pm, ...plain } = payload;
+    return tg(env, "sendPhoto", { ...plain, caption: stripHtmlTags(caption).slice(0, 1024) });
+  }
+  return res;
 }
 
-export function editMessage(env, chatId, messageId, text, extra = {}) {
-  return tg(env, "editMessageText", {
+export async function editMessage(env, chatId, messageId, text, extra = {}) {
+  const payload = {
     chat_id: chatId,
     message_id: messageId,
     text,
     parse_mode: "HTML",
     disable_web_page_preview: true,
     ...extra,
-  });
+  };
+  const res = await tg(env, "editMessageText", payload);
+  if (isHtmlParseError(res)) {
+    const { parse_mode: _pm, ...plain } = payload;
+    return tg(env, "editMessageText", { ...plain, text: stripHtmlTags(text) });
+  }
+  return res;
 }
 
 export function deleteMessage(env, chatId, messageId) {
@@ -93,7 +126,8 @@ export function deleteMessage(env, chatId, messageId) {
  * - If `sourceMsg` is a text message -> editMessageText; if it fails (not "not modified"), fallback to sendMessage
  */
 export async function renderView(env, chatId, sourceMsg, text, extra = {}) {
-  if (!sourceMsg?.message_id) {
+  // date === 0 indicates Telegram Bot API InaccessibleMessage (>48h old or deleted)
+  if (!sourceMsg?.message_id || sourceMsg.date === 0) {
     return sendMessage(env, chatId, text, extra);
   }
   if (isMediaMessage(sourceMsg)) {

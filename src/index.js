@@ -8,6 +8,7 @@
 import { t } from "./i18n.js";
 import {
   clearState,
+  ensureSchema,
   loadSettings,
   registerReferral,
   resolveLang,
@@ -17,6 +18,7 @@ import {
 import { backKeyboard, kb, langKeyboard, mainMenuKeyboard } from "./keyboards.js";
 import { createCallbackAnswerer, renderView, sendMessage, tg } from "./telegram.js";
 import {
+  esc,
   isAdmin,
   parseCommand,
   parsePage,
@@ -49,6 +51,25 @@ import {
 } from "./views.js";
 import { handleAdminCallback, handleAdminStateMessage, showAdminPanel } from "./admin.js";
 
+/**
+ * Map legacy v1 callback_data strings so buttons on older messages already
+ * in users' Telegram chats continue to work seamlessly after upgrading to v2.
+ */
+function normalizeLegacyCallback(data) {
+  if (data.startsWith("shop:page:")) return `shop:p:${data.slice("shop:page:".length)}`;
+  if (data.startsWith("product:")) return `prod:${data.slice("product:".length)}`;
+  if (data.startsWith("order:")) return `ord:${data.slice("order:".length)}:1`;
+  if (data.startsWith("confirm_order:")) return `ord:${data.slice("confirm_order:".length)}:1`;
+  if (data === "admin:stats") return "adm:stats";
+  if (data === "admin:add") return "adm:add";
+  if (data === "admin:products") return "adm:prods:0";
+  if (data === "admin:orders") return "adm:ords:a:0";
+  if (data === "admin:broadcast") return "adm:bc";
+  if (data === "admin:cancel_state") return "adm:cancel";
+  if (data.startsWith("admin:del:")) return `adm:p:${data.slice("admin:del:".length)}`;
+  return data;
+}
+
 // ---------------- Message Handler ----------------
 
 export async function handleMessage(env, msg) {
@@ -59,10 +80,14 @@ export async function handleMessage(env, msg) {
   if (chat.type && chat.type !== "private") return;
 
   const chatId = chat.id;
-  const [userRow, settings] = await Promise.all([upsertUser(env, from), loadSettings(env)]);
   const admin = isAdmin(from.id, env);
-  let lang = resolveLang(userRow, from);
-  const isNew = Boolean(userRow && userRow.visit_count === 1);
+  let lang = resolveLang(null, from);
+
+  try {
+    await ensureSchema(env);
+    const [userRow, settings] = await Promise.all([upsertUser(env, from), loadSettings(env)]);
+    lang = resolveLang(userRow, from);
+    const isNew = Boolean(userRow && userRow.visit_count === 1);
 
   if (!admin && userRow?.is_banned) {
     await sendMessage(env, chatId, t(lang, "banned_notice"));
@@ -189,8 +214,13 @@ export async function handleMessage(env, msg) {
     return;
   }
 
-  // Default fallback: show main menu
-  await showMainMenu(env, settings, chatId, lang, from);
+    // Default fallback: show main menu
+    await showMainMenu(env, settings, chatId, lang, from);
+  } catch (err) {
+    console.error("handleMessage failed", err);
+    const detail = admin && err?.message ? `\n\n<code>${esc(String(err.message).slice(0, 160))}</code>` : "";
+    await sendMessage(env, chatId, `${t(lang, "action_error")}${detail}`).catch(() => {});
+  }
 }
 
 // ---------------- Callback Query Handler ----------------
@@ -199,139 +229,156 @@ export async function handleCallback(env, cb) {
   const from = cb.from;
   const sourceMsg = cb.message;
   const chatId = sourceMsg?.chat?.id;
-  const data = cb.data || "";
+  const rawData = cb.data || "";
   if (!from || !chatId) return;
   if (sourceMsg.chat.type && sourceMsg.chat.type !== "private") return;
+
+  const data = normalizeLegacyCallback(rawData);
+  const admin = isAdmin(from.id, env);
+  let lang = resolveLang(null, from);
 
   // Single-shot answerer guarantees answerCallbackQuery is NEVER called twice
   const answerCb = createCallbackAnswerer(env, cb.id);
 
-  if (data === "noop") {
-    await answerCb();
-    return;
-  }
-
-  const [userRow, settings] = await Promise.all([upsertUser(env, from), loadSettings(env)]);
-  const admin = isAdmin(from.id, env);
-  let lang = resolveLang(userRow, from);
-
-  if (!admin && userRow?.is_banned) {
-    await answerCb(t(lang, "banned_notice"), true);
-    return;
-  }
-
-  if (!admin && settings.maintenance_mode === "1") {
-    await answerCb();
-    await showMaintenanceNotice(env, settings, chatId, lang, sourceMsg);
-    return;
-  }
-
-  // Language selection (answers ONCE with toast!)
-  if (data === "lang:fa" || data === "lang:en") {
-    const wasFirstPick = Boolean(userRow && !userRow.lang_selected);
-    lang = data === "lang:en" ? "en" : "fa";
-    await setUserLang(env, from.id, lang);
-    await answerCb(t(lang, "lang_changed"));
-    return showMainMenu(env, settings, chatId, lang, from, sourceMsg, { isNew: wasFirstPick });
-  }
-
-  // Admin panel & actions
-  if (data === "menu:admin" || data.startsWith("adm:")) {
-    return handleAdminCallback(env, settings, cb, lang, data, answerCb);
-  }
-
-  // Order confirmation (custom toast messages inside handler)
-  if (data.startsWith("cfm:")) {
-    const parts = data.split(":");
-    const pid = parsePositiveId(parts[1]);
-    const qty = parseStrictInt(parts[2], { min: 1, max: 99 });
-    const methodCode = parts[3];
-    const nonce = parts[4] || null;
-    if (!pid || !qty || (methodCode !== "w" && methodCode !== "m")) {
+  try {
+    if (data === "noop") {
       await answerCb();
-      return renderView(env, chatId, sourceMsg, t(lang, "unknown_action"), backKeyboard(lang));
+      return;
     }
-    return handleConfirmOrder(env, settings, chatId, lang, from, pid, qty, methodCode, nonce, sourceMsg, answerCb);
-  }
 
-  // Standard user navigation
-  await answerCb();
+    await ensureSchema(env);
+    const [userRow, settings] = await Promise.all([upsertUser(env, from), loadSettings(env)]);
+    lang = resolveLang(userRow, from);
 
-  if (data === "menu:main") return showMainMenu(env, settings, chatId, lang, from, sourceMsg);
-  if (data === "menu:lang") {
-    return renderView(env, chatId, sourceMsg, `${t("fa", "choose_lang")}\n\n${t("en", "choose_lang")}`, langKeyboard());
-  }
-  if (data === "menu:shop") return showShop(env, settings, chatId, lang, 0, sourceMsg);
-  if (data.startsWith("shop:p:")) {
-    return showShop(env, settings, chatId, lang, parsePage(data.slice("shop:p:".length)), sourceMsg);
-  }
-  if (data.startsWith("prod:")) {
-    const id = parsePositiveId(data.slice("prod:".length));
-    if (!id) return showShop(env, settings, chatId, lang, 0, sourceMsg);
-    return showProduct(env, settings, chatId, lang, id, sourceMsg);
-  }
-  if (data.startsWith("ord:")) {
-    const parts = data.split(":");
-    const id = parsePositiveId(parts[1]);
-    const qty = parseStrictInt(parts[2] ?? "1", { min: 1, max: 99 }) ?? 1;
-    if (!id) return showShop(env, settings, chatId, lang, 0, sourceMsg);
-    return showOrderConfirm(env, settings, chatId, lang, userRow, id, qty, sourceMsg);
-  }
-
-  if (data === "menu:orders") return showMyOrders(env, settings, chatId, lang, from.id, 0, sourceMsg);
-  if (data.startsWith("ords:p:")) {
-    return showMyOrders(env, settings, chatId, lang, from.id, parsePage(data.slice("ords:p:".length)), sourceMsg);
-  }
-
-  // Profile & Referrals
-  if (data === "menu:profile") {
-    return showProfile(env, settings, chatId, lang, userRow || { id: from.id, first_name: from.first_name }, sourceMsg);
-  }
-  if (data === "menu:ref") {
-    return showReferralPage(env, settings, chatId, lang, userRow || { id: from.id }, sourceMsg);
-  }
-  if (data.startsWith("ref:list:")) {
-    return showReferralList(env, settings, chatId, lang, from.id, parsePage(data.slice("ref:list:".length)), sourceMsg);
-  }
-
-  // Wallet & Top-up
-  if (data === "menu:wallet") {
-    return showWallet(env, settings, chatId, lang, userRow || { id: from.id, wallet_balance: 0 }, sourceMsg);
-  }
-  if (data === "wal:topup") return showTopupAmounts(env, settings, chatId, lang, sourceMsg);
-  if (data === "wal:custom") return startCustomTopupAmount(env, settings, chatId, lang, from.id, sourceMsg);
-  if (data.startsWith("wal:amt:")) {
-    if (settings.wallet_enabled !== "1") {
-      return renderView(env, chatId, sourceMsg, t(lang, "wallet_disabled"), backKeyboard(lang));
+    if (!admin && userRow?.is_banned) {
+      await answerCb(t(lang, "banned_notice"), true);
+      return;
     }
-    const minTopup = parseStrictInt(settings.min_topup, { min: 1 }) ?? 10000;
-    const amt = parseStrictInt(data.slice("wal:amt:".length), { min: minTopup, max: 1_000_000_000 });
-    if (amt === null) return showTopupAmounts(env, settings, chatId, lang, sourceMsg);
-    return startTopupReceiptStep(env, settings, chatId, lang, from.id, amt, sourceMsg);
-  }
-  if (data.startsWith("wal:tx:")) {
-    return showWalletTransactions(env, settings, chatId, lang, from.id, parsePage(data.slice("wal:tx:".length)), sourceMsg);
-  }
-  if (data.startsWith("wal:reqs:")) {
-    return showUserTopups(env, settings, chatId, lang, from.id, parsePage(data.slice("wal:reqs:".length)), sourceMsg);
-  }
-  if (data === "wal:cancel") {
-    await clearState(env, from.id);
-    return showWallet(env, settings, chatId, lang, userRow || { id: from.id, wallet_balance: 0 }, sourceMsg);
-  }
 
-  // Info pages
-  if (data === "menu:about") return showAbout(env, settings, chatId, lang, sourceMsg);
-  if (data === "menu:help") return showHelp(env, settings, chatId, lang, sourceMsg);
-  if (data === "menu:support") return showSupport(env, settings, chatId, lang, sourceMsg);
+    if (!admin && settings.maintenance_mode === "1") {
+      await answerCb();
+      await showMaintenanceNotice(env, settings, chatId, lang, sourceMsg);
+      return;
+    }
 
-  return renderView(
-    env,
-    chatId,
-    sourceMsg,
-    t(lang, "unknown_action"),
-    kb([[{ text: t(lang, "main_menu_btn"), callback_data: "menu:main" }]])
-  );
+    // Clear any abandoned multi-step text/photo state when navigating via top-level menu buttons
+    if (data.startsWith("menu:")) {
+      await clearState(env, from.id).catch(() => {});
+    }
+
+    // Language selection (answers ONCE with toast!)
+    if (data === "lang:fa" || data === "lang:en") {
+      const wasFirstPick = Boolean(userRow && !userRow.lang_selected);
+      lang = data === "lang:en" ? "en" : "fa";
+      await setUserLang(env, from.id, lang);
+      await answerCb(t(lang, "lang_changed"));
+      return await showMainMenu(env, settings, chatId, lang, from, sourceMsg, { isNew: wasFirstPick });
+    }
+
+    // Admin panel & actions
+    if (data === "menu:admin" || data.startsWith("adm:")) {
+      return await handleAdminCallback(env, settings, cb, lang, data, answerCb);
+    }
+
+    // Order confirmation (custom toast messages inside handler)
+    if (data.startsWith("cfm:")) {
+      const parts = data.split(":");
+      const pid = parsePositiveId(parts[1]);
+      const qty = parseStrictInt(parts[2], { min: 1, max: 99 });
+      const methodCode = parts[3];
+      const nonce = parts[4] || null;
+      if (!pid || !qty || (methodCode !== "w" && methodCode !== "m")) {
+        await answerCb();
+        return renderView(env, chatId, sourceMsg, t(lang, "unknown_action"), backKeyboard(lang));
+      }
+      return await handleConfirmOrder(env, settings, chatId, lang, from, pid, qty, methodCode, nonce, sourceMsg, answerCb);
+    }
+
+    // Standard user navigation
+    await answerCb();
+
+    if (data === "menu:main") return await showMainMenu(env, settings, chatId, lang, from, sourceMsg);
+    if (data === "menu:lang") {
+      return await renderView(env, chatId, sourceMsg, `${t("fa", "choose_lang")}\n\n${t("en", "choose_lang")}`, langKeyboard());
+    }
+    if (data === "menu:shop") return await showShop(env, settings, chatId, lang, 0, sourceMsg);
+    if (data.startsWith("shop:p:")) {
+      return await showShop(env, settings, chatId, lang, parsePage(data.slice("shop:p:".length)), sourceMsg);
+    }
+    if (data.startsWith("prod:")) {
+      const id = parsePositiveId(data.slice("prod:".length));
+      if (!id) return await showShop(env, settings, chatId, lang, 0, sourceMsg);
+      return await showProduct(env, settings, chatId, lang, id, sourceMsg);
+    }
+    if (data.startsWith("ord:")) {
+      const parts = data.split(":");
+      const id = parsePositiveId(parts[1]);
+      const qty = parseStrictInt(parts[2] ?? "1", { min: 1, max: 99 }) ?? 1;
+      if (!id) return await showShop(env, settings, chatId, lang, 0, sourceMsg);
+      return await showOrderConfirm(env, settings, chatId, lang, userRow, id, qty, sourceMsg);
+    }
+
+    if (data === "menu:orders") return await showMyOrders(env, settings, chatId, lang, from.id, 0, sourceMsg);
+    if (data.startsWith("ords:p:")) {
+      return await showMyOrders(env, settings, chatId, lang, from.id, parsePage(data.slice("ords:p:".length)), sourceMsg);
+    }
+
+    // Profile & Referrals
+    if (data === "menu:profile") {
+      return await showProfile(env, settings, chatId, lang, userRow || { id: from.id, first_name: from.first_name }, sourceMsg);
+    }
+    if (data === "menu:ref") {
+      return await showReferralPage(env, settings, chatId, lang, userRow || { id: from.id }, sourceMsg);
+    }
+    if (data.startsWith("ref:list:")) {
+      return await showReferralList(env, settings, chatId, lang, from.id, parsePage(data.slice("ref:list:".length)), sourceMsg);
+    }
+
+    // Wallet & Top-up
+    if (data === "menu:wallet") {
+      return await showWallet(env, settings, chatId, lang, userRow || { id: from.id, wallet_balance: 0 }, sourceMsg);
+    }
+    if (data === "wal:topup") return await showTopupAmounts(env, settings, chatId, lang, sourceMsg);
+    if (data === "wal:custom") return await startCustomTopupAmount(env, settings, chatId, lang, from.id, sourceMsg);
+    if (data.startsWith("wal:amt:")) {
+      if (settings.wallet_enabled !== "1") {
+        return await renderView(env, chatId, sourceMsg, t(lang, "wallet_disabled"), backKeyboard(lang));
+      }
+      const minTopup = parseStrictInt(settings.min_topup, { min: 1 }) ?? 10000;
+      const amt = parseStrictInt(data.slice("wal:amt:".length), { min: minTopup, max: 1_000_000_000 });
+      if (amt === null) return await showTopupAmounts(env, settings, chatId, lang, sourceMsg);
+      return await startTopupReceiptStep(env, settings, chatId, lang, from.id, amt, sourceMsg);
+    }
+    if (data.startsWith("wal:tx:")) {
+      return await showWalletTransactions(env, settings, chatId, lang, from.id, parsePage(data.slice("wal:tx:".length)), sourceMsg);
+    }
+    if (data.startsWith("wal:reqs:")) {
+      return await showUserTopups(env, settings, chatId, lang, from.id, parsePage(data.slice("wal:reqs:".length)), sourceMsg);
+    }
+    if (data === "wal:cancel") {
+      await clearState(env, from.id);
+      return await showWallet(env, settings, chatId, lang, userRow || { id: from.id, wallet_balance: 0 }, sourceMsg);
+    }
+
+    // Info pages
+    if (data === "menu:about") return await showAbout(env, settings, chatId, lang, sourceMsg);
+    if (data === "menu:help") return await showHelp(env, settings, chatId, lang, sourceMsg);
+    if (data === "menu:support") return await showSupport(env, settings, chatId, lang, sourceMsg);
+
+    return await renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "unknown_action"),
+      kb([[{ text: t(lang, "main_menu_btn"), callback_data: "menu:main" }]])
+    );
+  } catch (err) {
+    console.error("handleCallback failed", data, err);
+    const alert = admin && err?.message
+      ? `⚠️ ${String(err.message).slice(0, 180)}`
+      : t(lang, "action_error");
+    await answerCb(alert, true).catch(() => {});
+  }
 }
 
 // ---------------- Worker Entry ----------------

@@ -61,6 +61,19 @@ CREATE TABLE IF NOT EXISTS topup_requests (
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
+CREATE TABLE IF NOT EXISTS user_state (
+  user_id    INTEGER PRIMARY KEY,
+  state      TEXT NOT NULL,
+  step       INTEGER NOT NULL DEFAULT 0,
+  data       TEXT DEFAULT '{}',
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT
+);
+
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by);
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
