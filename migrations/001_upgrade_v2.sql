@@ -1,0 +1,106 @@
+-- ============================================================
+-- Migration: v1 -> v2 (existing Cloudflare D1 databases)
+-- Adds profile/referral, wallet, topup_requests, order idempotency
+-- Run once:
+--   npm run db:migrate:remote
+-- ============================================================
+
+-- Users additions
+ALTER TABLE users ADD COLUMN lang_selected INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN visit_count INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE users ADD COLUMN wallet_balance INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN referred_by INTEGER;
+ALTER TABLE users ADD COLUMN is_banned INTEGER NOT NULL DEFAULT 0;
+
+-- Mark pre-existing v1 users as returning users
+UPDATE users SET lang_selected = 1, visit_count = 2 WHERE visit_count = 1;
+
+-- Orders additions (note: SQLite ALTER TABLE forbids non-constant CURRENT_TIMESTAMP default)
+ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'manual';
+ALTER TABLE orders ADD COLUMN nonce TEXT;
+ALTER TABLE orders ADD COLUMN referral_rewarded INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN refunded INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN updated_at TEXT;
+
+UPDATE orders SET updated_at = created_at WHERE updated_at IS NULL;
+
+-- New tables
+CREATE TABLE IF NOT EXISTS referrals (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  referrer_id      INTEGER NOT NULL,
+  referred_id      INTEGER NOT NULL UNIQUE,
+  signup_bonus     INTEGER NOT NULL DEFAULT 0,
+  total_commission INTEGER NOT NULL DEFAULT 0,
+  created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (referrer_id) REFERENCES users(id),
+  FOREIGN KEY (referred_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS wallet_transactions (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id       INTEGER NOT NULL,
+  type          TEXT NOT NULL,
+  amount        INTEGER NOT NULL,
+  balance_after INTEGER NOT NULL DEFAULT 0,
+  ref_id        INTEGER,
+  note          TEXT DEFAULT '',
+  created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS topup_requests (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id         INTEGER NOT NULL,
+  amount          INTEGER NOT NULL,
+  receipt_file_id TEXT DEFAULT '',
+  receipt_text    TEXT DEFAULT '',
+  status          TEXT NOT NULL DEFAULT 'pending',
+  reviewed_by     INTEGER,
+  reviewed_at     TEXT,
+  created_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+-- Indexes
+CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by);
+CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
+CREATE INDEX IF NOT EXISTS idx_users_active ON users(is_blocked, is_banned);
+CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_nonce ON orders(nonce) WHERE nonce IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_wallet_tx_user ON wallet_transactions(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_topup_status ON topup_requests(status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_topup_user ON topup_requests(user_id, id DESC);
+
+-- New default settings
+INSERT OR IGNORE INTO settings (key, value) VALUES
+  ('shop_name_fa', 'فروشگاه من 🛍️'),
+  ('shop_name_en', 'My Shop 🛍️'),
+  ('currency_fa', 'تومان'),
+  ('currency_en', 'Toman'),
+  ('welcome_fa', ''),
+  ('welcome_en', ''),
+  ('about_fa', ''),
+  ('about_en', ''),
+  ('help_fa', ''),
+  ('help_en', ''),
+  ('support_fa', ''),
+  ('support_en', ''),
+  ('wallet_enabled', '1'),
+  ('manual_order_enabled', '1'),
+  ('payment_card', ''),
+  ('payment_card_holder', ''),
+  ('topup_info_fa', ''),
+  ('topup_info_en', ''),
+  ('min_topup', '10000'),
+  ('topup_presets', '50000,100000,250000,500000'),
+  ('referral_enabled', '1'),
+  ('referral_bonus', '5000'),
+  ('referral_commission_percent', '5'),
+  ('referral_text_fa', ''),
+  ('referral_text_en', ''),
+  ('page_size', '5'),
+  ('maintenance_mode', '0'),
+  ('maintenance_fa', ''),
+  ('maintenance_en', '');

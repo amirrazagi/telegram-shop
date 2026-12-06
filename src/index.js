@@ -1,720 +1,380 @@
 // ============================================================
-// Telegram Shop Bot — Cloudflare Workers (Free) + D1
-// Bilingual FA/EN | Shop + Orders + Admin Panel + Broadcast
-// Webhook: POST /webhook   |   Setup: GET /set-webhook?secret=...
+// Telegram Shop Bot v2 — Cloudflare Workers (Free) + D1
+// Bilingual FA/EN | Shop + Profile + Referrals + Wallet + Full Admin Panel
+// Webhook: POST /webhook (requires WEBHOOK_SECRET header, fail-closed)
+// Setup:   POST /set-webhook with header `x-setup-secret` (or scripts/set-webhook.sh)
 // ============================================================
 
-import { t, normalizeLang } from "./i18n.js";
+import { t } from "./i18n.js";
+import {
+  clearState,
+  loadSettings,
+  registerReferral,
+  resolveLang,
+  setUserLang,
+  upsertUser,
+} from "./db.js";
+import { backKeyboard, kb, langKeyboard, mainMenuKeyboard } from "./keyboards.js";
+import { createCallbackAnswerer, renderView, sendMessage, tg } from "./telegram.js";
+import {
+  isAdmin,
+  parseCommand,
+  parsePage,
+  parsePositiveId,
+  parseStrictInt,
+  timingSafeEqual,
+} from "./utils.js";
+import {
+  handleConfirmOrder,
+  handleUserStateMessage,
+  sendReferralJoinedNotification,
+  showAbout,
+  showHelp,
+  showMainMenu,
+  showMaintenanceNotice,
+  showMyOrders,
+  showOrderConfirm,
+  showProduct,
+  showProfile,
+  showReferralList,
+  showReferralPage,
+  showShop,
+  showSupport,
+  showTopupAmounts,
+  showUserTopups,
+  showWallet,
+  showWalletTransactions,
+  startCustomTopupAmount,
+  startTopupReceiptStep,
+} from "./views.js";
+import { handleAdminCallback, handleAdminStateMessage, showAdminPanel } from "./admin.js";
 
-const PAGE_SIZE = 5;
+// ---------------- Message Handler ----------------
 
-// ---------------- Helpers ----------------
-
-function esc(s) {
-  return String(s ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
-function fmtPrice(n) {
-  const num = Number(n) || 0;
-  return num.toLocaleString("en-US");
-}
-
-function shopName(env, lang) {
-  return lang === "en"
-    ? env.SHOP_NAME_EN || "My Shop 🛍️"
-    : env.SHOP_NAME_FA || "فروشگاه من 🛍️";
-}
-
-function supportText(env) {
-  return env.SUPPORT_USERNAME ? `@${String(env.SUPPORT_USERNAME).replace(/^@/, "")}` : "—";
-}
-
-function isAdmin(userId, env) {
-  const ids = [env.ADMIN_ID, env.ADMIN_IDS]
-    .filter(Boolean)
-    .join(",")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return ids.includes(String(userId));
-}
-
-async function tg(env, method, payload = {}) {
-  if (!env.BOT_TOKEN) throw new Error("BOT_TOKEN is not set");
-  const res = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.ok === false) {
-    // Don't crash the worker on Telegram errors (e.g. user blocked the bot)
-    console.error("Telegram API error", method, res.status, JSON.stringify(data));
-  }
-  return data;
-}
-
-function sendMessage(env, chatId, text, extra = {}) {
-  return tg(env, "sendMessage", {
-    chat_id: chatId,
-    text,
-    parse_mode: "HTML",
-    disable_web_page_preview: true,
-    ...extra,
-  });
-}
-
-function editMessage(env, chatId, messageId, text, extra = {}) {
-  return tg(env, "editMessageText", {
-    chat_id: chatId,
-    message_id: messageId,
-    text,
-    parse_mode: "HTML",
-    disable_web_page_preview: true,
-    ...extra,
-  });
-}
-
-// ---------------- Keyboards ----------------
-
-function kb(rows) {
-  return { reply_markup: { inline_keyboard: rows } };
-}
-
-function langKeyboard() {
-  return kb([
-    [
-      { text: "🇮🇷 فارسی", callback_data: "lang:fa" },
-      { text: "🇬🇧 English", callback_data: "lang:en" },
-    ],
-  ]);
-}
-
-function mainMenuKeyboard(env, lang, userId) {
-  const rows = [
-    [{ text: t(lang, "shop"), callback_data: "menu:shop" }],
-    [
-      { text: t(lang, "my_orders"), callback_data: "menu:orders" },
-      { text: t(lang, "support"), callback_data: "menu:support" },
-    ],
-    [
-      { text: t(lang, "about"), callback_data: "menu:about" },
-      { text: t(lang, "help"), callback_data: "menu:help" },
-    ],
-    [{ text: "🌐 FA | EN", callback_data: "menu:lang" }],
-  ];
-  if (isAdmin(userId, env)) rows.push([{ text: t(lang, "admin_panel"), callback_data: "menu:admin" }]);
-  return kb(rows);
-}
-
-function backKeyboard(lang, target = "menu:main") {
-  return kb([[{ text: t(lang, "back"), callback_data: target }]]);
-}
-
-function adminKeyboard(lang) {
-  return kb([
-    [{ text: t(lang, "admin_stats"), callback_data: "admin:stats" }],
-    [{ text: t(lang, "admin_add_product"), callback_data: "admin:add" }],
-    [{ text: t(lang, "admin_products"), callback_data: "admin:products" }],
-    [{ text: t(lang, "admin_orders"), callback_data: "admin:orders" }],
-    [{ text: t(lang, "admin_broadcast"), callback_data: "admin:broadcast" }],
-    [{ text: t(lang, "back"), callback_data: "menu:main" }],
-  ]);
-}
-
-// ---------------- Database (D1) ----------------
-
-async function upsertUser(env, from) {
-  if (!env.DB || !from?.id) return null;
-  try {
-    const existing = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(from.id).first();
-    if (!existing) {
-      const lang = normalizeLang(from.language_code) || "fa";
-      await env.DB.prepare(
-        `INSERT INTO users (id, username, first_name, last_name, language_code)
-         VALUES (?, ?, ?, ?, ?)`
-      )
-        .bind(from.id, from.username || "", from.first_name || "", from.last_name || "", lang)
-        .run();
-    } else {
-      await env.DB.prepare(
-        `UPDATE users SET username = ?, first_name = ?, last_name = ?,
-         is_blocked = 0, updated_at = CURRENT_TIMESTAMP, last_seen_at = CURRENT_TIMESTAMP
-         WHERE id = ?`
-      )
-        .bind(from.username || "", from.first_name || "", from.last_name || "", from.id)
-        .run();
-    }
-    return env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(from.id).first();
-  } catch (e) {
-    console.error("upsertUser failed", e);
-    return null;
-  }
-}
-
-async function getUserLang(env, userId, fallbackFrom) {
-  if (env.DB) {
-    try {
-      const row = await env.DB.prepare("SELECT language_code FROM users WHERE id = ?").bind(userId).first();
-      if (row?.language_code) return row.language_code === "en" ? "en" : "fa";
-    } catch {}
-  }
-  return normalizeLang(fallbackFrom?.language_code) || "fa";
-}
-
-async function setUserLang(env, userId, lang) {
-  if (!env.DB) return;
-  try {
-    await env.DB.prepare("UPDATE users SET language_code = ? WHERE id = ?").bind(lang, userId).run();
-  } catch {}
-}
-
-async function listProducts(env, { activeOnly = true, limit = 50, offset = 0 } = {}) {
-  if (!env.DB) return [];
-  const sql = activeOnly
-    ? "SELECT * FROM products WHERE is_active = 1 ORDER BY id DESC LIMIT ? OFFSET ?"
-    : "SELECT * FROM products ORDER BY id DESC LIMIT ? OFFSET ?";
-  const { results } = await env.DB.prepare(sql).bind(limit, offset).all();
-  return results || [];
-}
-
-async function countProducts(env) {
-  if (!env.DB) return 0;
-  const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM products WHERE is_active = 1").first();
-  return row?.c || 0;
-}
-
-async function getProduct(env, id) {
-  if (!env.DB) return null;
-  return env.DB.prepare("SELECT * FROM products WHERE id = ?").bind(id).first();
-}
-
-async function createOrder(env, userId, product) {
-  const { meta } = await env.DB.prepare(
-    "INSERT INTO orders (user_id, product_id, quantity, total_price, status) VALUES (?, ?, 1, ?, 'pending')"
-  )
-    .bind(userId, product.id, product.price)
-    .run();
-  return meta?.last_row_id;
-}
-
-async function listUserOrders(env, userId, limit = 10) {
-  if (!env.DB) return [];
-  const { results } = await env.DB.prepare(
-    `SELECT o.*, p.name_fa, p.name_en FROM orders o
-     LEFT JOIN products p ON p.id = o.product_id
-     WHERE o.user_id = ? ORDER BY o.id DESC LIMIT ?`
-  )
-    .bind(userId, limit)
-    .all();
-  return results || [];
-}
-
-async function listRecentOrders(env, limit = 10) {
-  if (!env.DB) return [];
-  const { results } = await env.DB.prepare(
-    `SELECT o.*, p.name_fa, p.name_en, u.first_name, u.username
-     FROM orders o
-     LEFT JOIN products p ON p.id = o.product_id
-     LEFT JOIN users u ON u.id = o.user_id
-     ORDER BY o.id DESC LIMIT ?`
-  )
-    .bind(limit)
-    .all();
-  return results || [];
-}
-
-async function getStats(env) {
-  if (!env.DB) return { users: 0, products: 0, orders: 0, revenue: 0 };
-  const [u, p, o] = await Promise.all([
-    env.DB.prepare("SELECT COUNT(*) AS c FROM users").first(),
-    env.DB.prepare("SELECT COUNT(*) AS c FROM products WHERE is_active = 1").first(),
-    env.DB.prepare("SELECT COUNT(*) AS c, COALESCE(SUM(total_price),0) AS s FROM orders").first(),
-  ]);
-  return { users: u?.c || 0, products: p?.c || 0, orders: o?.c || 0, revenue: o?.s || 0 };
-}
-
-async function getAllUserIds(env) {
-  if (!env.DB) return [];
-  const { results } = await env.DB.prepare("SELECT id FROM users WHERE is_blocked = 0").all();
-  return (results || []).map((r) => r.id);
-}
-
-// user_state for admin multi-step flows
-async function setState(env, userId, state, step, data) {
-  if (!env.DB) return;
-  await env.DB.prepare(
-    `INSERT INTO user_state (user_id, state, step, data) VALUES (?, ?, ?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET state = excluded.state, step = excluded.step,
-       data = excluded.data, updated_at = CURRENT_TIMESTAMP`
-  )
-    .bind(userId, state, step, JSON.stringify(data || {}))
-    .run();
-}
-
-async function getState(env, userId) {
-  if (!env.DB) return null;
-  const row = await env.DB.prepare("SELECT * FROM user_state WHERE user_id = ?").bind(userId).first();
-  if (!row) return null;
-  try { row.data = JSON.parse(row.data || "{}"); } catch { row.data = {}; }
-  return row;
-}
-
-async function clearState(env, userId) {
-  if (!env.DB) return;
-  await env.DB.prepare("DELETE FROM user_state WHERE user_id = ?").bind(userId).run();
-}
-
-// ---------------- Views ----------------
-
-async function showMainMenu(env, chatId, lang, from, messageId = null) {
-  const name = esc(from?.first_name || "");
-  const shop = esc(shopName(env, lang));
-  const isNew = !messageId; // first /start in this update
-  const text =
-    t(lang, isNew ? "welcome_back" : "welcome_back", { name, shop }) +
-    `\n\n${t(lang, "footer_hint")}`;
-  const extra = mainMenuKeyboard(env, lang, from?.id);
-  if (messageId) return editMessage(env, chatId, messageId, text, extra);
-  return sendMessage(env, chatId, text, extra);
-}
-
-async function showShop(env, chatId, lang, page = 0, messageId = null) {
-  const total = await countProducts(env);
-  const products = await listProducts(env, { limit: PAGE_SIZE, offset: page * PAGE_SIZE });
-
-  if (!products.length && page === 0) {
-    const text = t(lang, "shop_title") + "\n\n" + t(lang, "no_products");
-    const extra = backKeyboard(lang);
-    return messageId ? editMessage(env, chatId, messageId, text, extra) : sendMessage(env, chatId, text, extra);
-  }
-
-  const rows = products.map((p) => [
-    {
-      text: lang === "en" ? `${p.name_en} — ${fmtPrice(p.price)}` : `${p.name_fa} — ${fmtPrice(p.price)}`,
-      callback_data: `product:${p.id}`,
-    },
-  ]);
-
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const nav = [];
-  if (page > 0) nav.push({ text: "⬅️", callback_data: `shop:page:${page - 1}` });
-  nav.push({ text: `${page + 1} / ${totalPages}`, callback_data: "noop" });
-  if (page < totalPages - 1) nav.push({ text: "➡️", callback_data: `shop:page:${page + 1}` });
-  rows.push(nav);
-  rows.push([{ text: t(lang, "back"), callback_data: "menu:main" }]);
-
-  const text = t(lang, "shop_title");
-  const extra = kb(rows);
-  return messageId ? editMessage(env, chatId, messageId, text, extra) : sendMessage(env, chatId, text, extra);
-}
-
-async function showProduct(env, chatId, lang, productId, messageId = null) {
-  const p = await getProduct(env, productId);
-  if (!p || !p.is_active) {
-    const text = t(lang, "product_not_found");
-    const extra = kb([
-      [{ text: t(lang, "shop"), callback_data: "menu:shop" }],
-      [{ text: t(lang, "back"), callback_data: "menu:main" }],
-    ]);
-    if (messageId) return editMessage(env, chatId, messageId, text, extra);
-    return sendMessage(env, chatId, text, extra);
-  }
-
-  const name = lang === "en" ? p.name_en : p.name_fa;
-  const desc = lang === "en" ? p.description_en : p.description_fa;
-  const stockLine = p.stock <= 0 ? t(lang, "out_of_stock") : t(lang, "product_stock", { stock: p.stock });
-  const text = `🛍️ <b>${esc(name)}</b>\n\n${esc(desc || "")}\n\n${t(lang, "product_price", { price: fmtPrice(p.price) })}\n${stockLine}`;
-
-  const rows = [];
-  if (p.stock > 0) rows.push([{ text: t(lang, "order_now"), callback_data: `order:${p.id}` }]);
-  rows.push([{ text: t(lang, "back"), callback_data: "menu:shop" }]);
-  const extra = kb(rows);
-
-  if (p.image_url) {
-    // Photo message can't be "edited" into text easily — send a new photo if editing from a text message fails.
-    if (messageId) {
-      try {
-        await tg(env, "deleteMessage", { chat_id: chatId, message_id: messageId });
-      } catch {}
-    }
-    return tg(env, "sendPhoto", {
-      chat_id: chatId,
-      photo: p.image_url,
-      caption: text,
-      parse_mode: "HTML",
-      ...extra,
-    });
-  }
-  return messageId ? editMessage(env, chatId, messageId, text, extra) : sendMessage(env, chatId, text, extra);
-}
-
-async function showMyOrders(env, chatId, lang, userId, messageId = null) {
-  const orders = await listUserOrders(env, userId);
-  let text;
-  if (!orders.length) {
-    text = t(lang, "no_orders");
-  } else {
-    const lines = orders.map((o) => {
-      const name = lang === "en" ? o.name_en || "—" : o.name_fa || "—";
-      const statusKey = `status_${o.status || "pending"}`;
-      return `#${o.id} • ${esc(name)}\n💰 ${fmtPrice(o.total_price)} تومان • ${t(lang, statusKey)}`;
-    });
-    text = `${t(lang, "my_orders_title")}\n\n${lines.join("\n\n")}`;
-  }
-  const extra = kb([
-    [{ text: t(lang, "shop"), callback_data: "menu:shop" }],
-    [{ text: t(lang, "back"), callback_data: "menu:main" }],
-  ]);
-  return messageId ? editMessage(env, chatId, messageId, text, extra) : sendMessage(env, chatId, text, extra);
-}
-
-function statusLabel(lang, status) {
-  return t(lang, `status_${status || "pending"}`);
-}
-
-// ---------------- Admin flows ----------------
-
-const ADD_STEPS = [
-  { key: "name_fa", promptKey: "add_product_started" },
-  { key: "name_en", promptKey: "step_name_en" },
-  { key: "description_fa", promptKey: "step_desc_fa" },
-  { key: "description_en", promptKey: "step_desc_en" },
-  { key: "price", promptKey: "step_price" },
-  { key: "image_url", promptKey: "step_image" },
-];
-
-async function handleAdminText(env, chatId, from, text, lang) {
-  const stateRow = await getState(env, from.id);
-  if (!stateRow) return false;
-
-  if (text.trim() === "/cancel") {
-    await clearState(env, from.id);
-    await sendMessage(env, chatId, t(lang, "cancelled"), adminKeyboard(lang));
-    return true;
-  }
-
-  if (stateRow.state === "broadcast") {
-    await clearState(env, from.id);
-    const ids = await getAllUserIds(env);
-    let ok = 0, fail = 0;
-    for (const id of ids) {
-      if (String(id) === String(from.id)) continue;
-      const res = await sendMessage(env, id, text).catch(() => null);
-      if (res?.ok) ok++; else fail++;
-    }
-    await sendMessage(env, chatId, t(lang, "broadcast_done", { ok, fail }), adminKeyboard(lang));
-    return true;
-  }
-
-  if (stateRow.state === "add_product") {
-    const step = stateRow.step;
-    const data = stateRow.data || {};
-    const current = ADD_STEPS[step];
-    if (!current) {
-      await clearState(env, from.id);
-      return true;
-    }
-
-    if (current.key === "price") {
-      const digits = text.replace(/[,٬\s]/g, "").replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d));
-      const price = parseInt(digits, 10);
-      if (!Number.isFinite(price) || price < 0) {
-        await sendMessage(env, chatId, t(lang, "invalid_price"));
-        return true;
-      }
-      data.price = price;
-    } else if (current.key === "image_url" || current.key.startsWith("description")) {
-      data[current.key] = text.trim() === "-" ? "" : text.trim();
-    } else {
-      data[current.key] = text.trim();
-    }
-
-    const next = step + 1;
-    if (next >= ADD_STEPS.length) {
-      // Save product
-      await env.DB.prepare(
-        `INSERT INTO products (name_fa, name_en, description_fa, description_en, price, image_url, stock, is_active)
-         VALUES (?, ?, ?, ?, ?, ?, 9999, 1)`
-      )
-        .bind(data.name_fa || "", data.name_en || data.name_fa || "", data.description_fa || "", data.description_en || "", data.price || 0, data.image_url || "")
-        .run();
-      await clearState(env, from.id);
-      await sendMessage(
-        env,
-        chatId,
-        t(lang, "product_added", { product: esc(data.name_fa), price: fmtPrice(data.price) }),
-        adminKeyboard(lang)
-      );
-      return true;
-    }
-
-    await setState(env, from.id, "add_product", next, data);
-    await sendMessage(env, chatId, t(lang, ADD_STEPS[next].promptKey));
-    return true;
-  }
-
-  return false;
-}
-
-// ---------------- Update handlers ----------------
-
-async function handleMessage(env, msg) {
+export async function handleMessage(env, msg) {
   const from = msg.from;
-  const chatId = msg.chat.id;
-  if (!from || from.is_bot) return;
-  const text = (msg.text || "").trim();
+  const chat = msg.chat;
+  if (!from || from.is_bot || !chat) return;
+  // Restrict bot interaction to private chats so group noise never triggers flows
+  if (chat.type && chat.type !== "private") return;
 
-  const userRow = await upsertUser(env, from);
-  const lang = userRow?.language_code === "en" ? "en" : await getUserLang(env, from.id, from);
+  const chatId = chat.id;
+  const [userRow, settings] = await Promise.all([upsertUser(env, from), loadSettings(env)]);
   const admin = isAdmin(from.id, env);
+  let lang = resolveLang(userRow, from);
+  const isNew = Boolean(userRow && userRow.visit_count === 1);
+
+  if (!admin && userRow?.is_banned) {
+    await sendMessage(env, chatId, t(lang, "banned_notice"));
+    return;
+  }
+
+  const text = (msg.text || "").trim();
+  const parsed = parseCommand(text);
+
+  // Register referral payload IMMEDIATELY on /start ref_<id> (even before language picker or maintenance check)
+  if (parsed?.cmd === "/start" && parsed.arg) {
+    const refMatch = /^ref_(\d+)$/i.exec(parsed.arg);
+    if (refMatch && isNew) {
+      const referrerId = parsePositiveId(refMatch[1]);
+      if (referrerId && referrerId !== from.id) {
+        const refResult = await registerReferral(env, settings, referrerId, userRow);
+        if (refResult) {
+          userRow.referred_by = referrerId;
+          await sendReferralJoinedNotification(env, settings, refResult, from);
+        }
+      }
+    }
+  }
+
+  // Maintenance mode gate (admins retain full access)
+  if (!admin && settings.maintenance_mode === "1") {
+    await showMaintenanceNotice(env, settings, chatId, lang);
+    return;
+  }
+
+  // `/start` clears any lingering multi-step state so users/admins never get stuck
+  if (parsed?.cmd === "/start") {
+    await clearState(env, from.id);
+
+    // Deep-link language switch: /start fa | /start en
+    const lowArg = parsed.arg.toLowerCase();
+    if (lowArg === "fa" || lowArg === "en") {
+      lang = lowArg;
+      await setUserLang(env, from.id, lang);
+      await showMainMenu(env, settings, chatId, lang, from, null, { isNew });
+      return;
+    }
+
+    // Deep-link product: /start prod_<id>
+    const prodMatch = /^prod_(\d+)$/i.exec(parsed.arg);
+    if (prodMatch) {
+      const pid = parsePositiveId(prodMatch[1]);
+      if (pid) {
+        await showProduct(env, settings, chatId, lang, pid, null);
+        return;
+      }
+    }
+
+    // Brand-new users pick language first (referral was already saved above!)
+    if (isNew && !userRow?.lang_selected) {
+      await sendMessage(env, chatId, `${t("fa", "choose_lang")}\n\n${t("en", "choose_lang")}`, langKeyboard());
+      return;
+    }
+
+    await showMainMenu(env, settings, chatId, lang, from, null, { isNew });
+    return;
+  }
+
+  // Active multi-step states MUST run before `if (!text)` so direct photo uploads work!
+  if (admin) {
+    const handledAdmin = await handleAdminStateMessage(env, settings, msg, lang);
+    if (handledAdmin) return;
+  }
+
+  if (userRow) {
+    const handledUser = await handleUserStateMessage(env, settings, msg, userRow, lang);
+    if (handledUser) return;
+  }
 
   if (!text) return;
 
-  // Admin multi-step takes priority over normal commands (except /start)
-  if (admin && !text.startsWith("/start")) {
-    const handled = await handleAdminText(env, chatId, from, text, lang);
-    if (handled) return;
-  }
-
-  if (text === "/start" || text.startsWith("/start ")) {
-    const isNewUser = !userRow?.language_code && !from.language_code;
-    // First time: ask language (only if we have no stored preference yet and it's a brand-new row)
-    // We stored a default on upsert, so check created vs last_seen equality is unreliable;
-    // Simpler UX: if user sends /start with a payload "en"/"fa" use it, else show menu in their lang,
-    // and for truly new users (no prior orders/state) show language picker first when /lang not used.
-    // Practical approach: show language picker only when the user row was just created in this call
-    // and they haven't picked a language via button yet — detected by language_code_source absence.
-    // To keep it simple & predictable: new users get picker, returning users get menu.
-    const ordersCount = env.DB ? (await env.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE user_id = ?").bind(from.id).first())?.c : 0;
-    const justCreated = userRow && ordersCount === 0 && String(userRow.created_at) === String(userRow.last_seen_at);
-    if (justCreated && !text.includes(" ")) {
-      await sendMessage(env, chatId, t("fa", "choose_lang") + "\n\n" + t("en", "choose_lang"), langKeyboard());
-      return;
-    }
-    await showMainMenu(env, chatId, lang, from);
+  if (parsed?.cmd === "/lang") {
+    await sendMessage(env, chatId, `${t("fa", "choose_lang")}\n\n${t("en", "choose_lang")}`, langKeyboard());
     return;
   }
 
-  if (text === "/lang") {
-    await sendMessage(env, chatId, t("fa", "choose_lang") + "\n\n" + t("en", "choose_lang"), langKeyboard());
+  if (parsed?.cmd === "/profile") {
+    await showProfile(env, settings, chatId, lang, userRow || { id: from.id, first_name: from.first_name });
     return;
   }
 
-  if (text === "/id" || text === "/myid") {
+  if (parsed?.cmd === "/wallet") {
+    await showWallet(env, settings, chatId, lang, userRow || { id: from.id, wallet_balance: 0 });
+    return;
+  }
+
+  if (parsed?.cmd === "/ref" || parsed?.cmd === "/invite") {
+    await showReferralPage(env, settings, chatId, lang, userRow || { id: from.id });
+    return;
+  }
+
+  if (parsed?.cmd === "/id" || parsed?.cmd === "/myid") {
     await sendMessage(env, chatId, t(lang, "your_id", { id: from.id }));
     return;
   }
 
-  if (text === "/help") {
-    await sendMessage(env, chatId, t(lang, "help_text"), backKeyboard(lang));
+  if (parsed?.cmd === "/help") {
+    await showHelp(env, settings, chatId, lang);
     return;
   }
 
-  if (text === "/admin") {
+  if (parsed?.cmd === "/admin") {
     if (!admin) {
       await sendMessage(env, chatId, t(lang, "admin_only"));
       return;
     }
-    await sendMessage(env, chatId, t(lang, "admin_title"), adminKeyboard(lang));
+    await showAdminPanel(env, settings, chatId, lang);
     return;
   }
 
-  if (text === "/cancel") {
-    if (admin) await clearState(env, from.id);
-    await sendMessage(env, chatId, t(lang, "cancelled"), mainMenuKeyboard(env, lang, from.id));
+  if (parsed?.cmd === "/cancel") {
+    const hadState = await clearState(env, from.id);
+    await sendMessage(
+      env,
+      chatId,
+      t(lang, hadState ? "cancelled" : "nothing_to_cancel"),
+      mainMenuKeyboard(env, settings, lang, from.id)
+    );
     return;
   }
 
-  // Default: show main menu for any other text
-  await showMainMenu(env, chatId, lang, from);
+  // Default fallback: show main menu
+  await showMainMenu(env, settings, chatId, lang, from);
 }
 
-async function handleCallback(env, cb) {
+// ---------------- Callback Query Handler ----------------
+
+export async function handleCallback(env, cb) {
   const from = cb.from;
-  const chatId = cb.message?.chat?.id;
-  const messageId = cb.message?.message_id;
+  const sourceMsg = cb.message;
+  const chatId = sourceMsg?.chat?.id;
   const data = cb.data || "";
   if (!from || !chatId) return;
+  if (sourceMsg.chat.type && sourceMsg.chat.type !== "private") return;
 
-  await tg(env, "answerCallbackQuery", { callback_query_id: cb.id }).catch(() => {});
+  // Single-shot answerer guarantees answerCallbackQuery is NEVER called twice
+  const answerCb = createCallbackAnswerer(env, cb.id);
 
-  const userRow = await upsertUser(env, from);
-  let lang = userRow?.language_code === "en" ? "en" : await getUserLang(env, from.id, from);
+  if (data === "noop") {
+    await answerCb();
+    return;
+  }
+
+  const [userRow, settings] = await Promise.all([upsertUser(env, from), loadSettings(env)]);
   const admin = isAdmin(from.id, env);
+  let lang = resolveLang(userRow, from);
 
-  // Language selection
-  if (data.startsWith("lang:")) {
-    lang = data.split(":")[1] === "en" ? "en" : "fa";
+  if (!admin && userRow?.is_banned) {
+    await answerCb(t(lang, "banned_notice"), true);
+    return;
+  }
+
+  if (!admin && settings.maintenance_mode === "1") {
+    await answerCb();
+    await showMaintenanceNotice(env, settings, chatId, lang, sourceMsg);
+    return;
+  }
+
+  // Language selection (answers ONCE with toast!)
+  if (data === "lang:fa" || data === "lang:en") {
+    const wasFirstPick = Boolean(userRow && !userRow.lang_selected);
+    lang = data === "lang:en" ? "en" : "fa";
     await setUserLang(env, from.id, lang);
-    await tg(env, "answerCallbackQuery", { callback_query_id: cb.id, text: lang === "fa" ? "🇮🇷 فارسی" : "🇬🇧 English" });
-    await showMainMenu(env, chatId, lang, from, messageId);
-    return;
+    await answerCb(t(lang, "lang_changed"));
+    return showMainMenu(env, settings, chatId, lang, from, sourceMsg, { isNew: wasFirstPick });
   }
 
-  if (data === "noop") return;
+  // Admin panel & actions
+  if (data === "menu:admin" || data.startsWith("adm:")) {
+    return handleAdminCallback(env, settings, cb, lang, data, answerCb);
+  }
 
-  if (data === "menu:main") return showMainMenu(env, chatId, lang, from, messageId);
+  // Order confirmation (custom toast messages inside handler)
+  if (data.startsWith("cfm:")) {
+    const parts = data.split(":");
+    const pid = parsePositiveId(parts[1]);
+    const qty = parseStrictInt(parts[2], { min: 1, max: 99 });
+    const methodCode = parts[3];
+    const nonce = parts[4] || null;
+    if (!pid || !qty || (methodCode !== "w" && methodCode !== "m")) {
+      await answerCb();
+      return renderView(env, chatId, sourceMsg, t(lang, "unknown_action"), backKeyboard(lang));
+    }
+    return handleConfirmOrder(env, settings, chatId, lang, from, pid, qty, methodCode, nonce, sourceMsg, answerCb);
+  }
+
+  // Standard user navigation
+  await answerCb();
+
+  if (data === "menu:main") return showMainMenu(env, settings, chatId, lang, from, sourceMsg);
   if (data === "menu:lang") {
-    return editMessage(env, chatId, messageId, t("fa", "choose_lang") + "\n\n" + t("en", "choose_lang"), langKeyboard());
+    return renderView(env, chatId, sourceMsg, `${t("fa", "choose_lang")}\n\n${t("en", "choose_lang")}`, langKeyboard());
   }
-  if (data === "menu:shop") return showShop(env, chatId, lang, 0, messageId);
-  if (data.startsWith("shop:page:")) {
-    const page = parseInt(data.split(":").pop(), 10) || 0;
-    return showShop(env, chatId, lang, page, messageId);
+  if (data === "menu:shop") return showShop(env, settings, chatId, lang, 0, sourceMsg);
+  if (data.startsWith("shop:p:")) {
+    return showShop(env, settings, chatId, lang, parsePage(data.slice("shop:p:".length)), sourceMsg);
   }
-  if (data.startsWith("product:")) {
-    const id = parseInt(data.split(":")[1], 10);
-    return showProduct(env, chatId, lang, id, messageId);
+  if (data.startsWith("prod:")) {
+    const id = parsePositiveId(data.slice("prod:".length));
+    if (!id) return showShop(env, settings, chatId, lang, 0, sourceMsg);
+    return showProduct(env, settings, chatId, lang, id, sourceMsg);
   }
-  if (data === "menu:orders") return showMyOrders(env, chatId, lang, from.id, messageId);
-
-  if (data.startsWith("order:")) {
-    const id = parseInt(data.split(":")[1], 10);
-    const p = await getProduct(env, id);
-    if (!p || !p.is_active || p.stock <= 0) {
-      return editMessage(env, chatId, messageId, t(lang, "product_not_found"), backKeyboard(lang, "menu:shop"));
-    }
-    const name = lang === "en" ? p.name_en : p.name_fa;
-    const text = `${t(lang, "confirm_order")}؟\n\n🛍️ <b>${esc(name)}</b>\n💰 ${fmtPrice(p.price)} تومان`;
-    return editMessage(env, chatId, messageId, text, kb([
-      [{ text: t(lang, "confirm_order"), callback_data: `confirm_order:${p.id}` }],
-      [{ text: t(lang, "cancel"), callback_data: `product:${p.id}` }],
-    ]));
+  if (data.startsWith("ord:")) {
+    const parts = data.split(":");
+    const id = parsePositiveId(parts[1]);
+    const qty = parseStrictInt(parts[2] ?? "1", { min: 1, max: 99 }) ?? 1;
+    if (!id) return showShop(env, settings, chatId, lang, 0, sourceMsg);
+    return showOrderConfirm(env, settings, chatId, lang, userRow, id, qty, sourceMsg);
   }
 
-  if (data.startsWith("confirm_order:")) {
-    const id = parseInt(data.split(":")[1], 10);
-    const p = await getProduct(env, id);
-    if (!p) return editMessage(env, chatId, messageId, t(lang, "order_failed"), backKeyboard(lang));
-    try {
-      const orderId = await createOrder(env, from.id, p);
-      const name = lang === "en" ? p.name_en : p.name_fa;
-      await editMessage(
-        env, chatId, messageId,
-        t(lang, "order_created", { id: orderId, product: esc(name), price: fmtPrice(p.price) }),
-        kb([[{ text: t(lang, "my_orders"), callback_data: "menu:orders" }], [{ text: t(lang, "back"), callback_data: "menu:main" }]])
-      );
-      // Notify admin(s)
-      const adminIds = [env.ADMIN_ID, env.ADMIN_IDS].filter(Boolean).join(",").split(",").map((s) => s.trim()).filter(Boolean);
-      for (const aid of adminIds) {
-        await sendMessage(env, aid, t(lang, "new_order_admin", {
-          id: orderId, name: esc(from.first_name || ""), user_id: from.id,
-          product: esc(name), price: fmtPrice(p.price),
-        }), kb([[{ text: t(lang, "admin_orders"), callback_data: "admin:orders" }]])).catch(() => {});
-      }
-    } catch (e) {
-      console.error("createOrder failed", e);
-      await editMessage(env, chatId, messageId, t(lang, "order_failed"), backKeyboard(lang));
-    }
-    return;
+  if (data === "menu:orders") return showMyOrders(env, settings, chatId, lang, from.id, 0, sourceMsg);
+  if (data.startsWith("ords:p:")) {
+    return showMyOrders(env, settings, chatId, lang, from.id, parsePage(data.slice("ords:p:".length)), sourceMsg);
   }
 
-  if (data === "menu:about") {
-    const text = t(lang, "about_text", { shop: esc(shopName(env, lang)), support: esc(supportText(env)) });
-    return editMessage(env, chatId, messageId, text, backKeyboard(lang));
+  // Profile & Referrals
+  if (data === "menu:profile") {
+    return showProfile(env, settings, chatId, lang, userRow || { id: from.id, first_name: from.first_name }, sourceMsg);
   }
-  if (data === "menu:help") {
-    return editMessage(env, chatId, messageId, t(lang, "help_text"), backKeyboard(lang));
+  if (data === "menu:ref") {
+    return showReferralPage(env, settings, chatId, lang, userRow || { id: from.id }, sourceMsg);
   }
-  if (data === "menu:support") {
-    const text = t(lang, "support_text", { support: esc(supportText(env)) });
-    const rows = [];
-    if (env.SUPPORT_USERNAME) {
-      rows.push([{ text: t(lang, "contact_admin"), url: `https://t.me/${String(env.SUPPORT_USERNAME).replace(/^@/, "")}` }]);
-    }
-    rows.push([{ text: t(lang, "back"), callback_data: "menu:main" }]);
-    return editMessage(env, chatId, messageId, text, kb(rows));
+  if (data.startsWith("ref:list:")) {
+    return showReferralList(env, settings, chatId, lang, from.id, parsePage(data.slice("ref:list:".length)), sourceMsg);
   }
 
-  // ----- Admin -----
-  if (data === "menu:admin" || data.startsWith("admin:")) {
-    if (!admin) {
-      return editMessage(env, chatId, messageId, t(lang, "admin_only"), backKeyboard(lang));
+  // Wallet & Top-up
+  if (data === "menu:wallet") {
+    return showWallet(env, settings, chatId, lang, userRow || { id: from.id, wallet_balance: 0 }, sourceMsg);
+  }
+  if (data === "wal:topup") return showTopupAmounts(env, settings, chatId, lang, sourceMsg);
+  if (data === "wal:custom") return startCustomTopupAmount(env, settings, chatId, lang, from.id, sourceMsg);
+  if (data.startsWith("wal:amt:")) {
+    if (settings.wallet_enabled !== "1") {
+      return renderView(env, chatId, sourceMsg, t(lang, "wallet_disabled"), backKeyboard(lang));
     }
-    if (data === "menu:admin") {
-      return editMessage(env, chatId, messageId, t(lang, "admin_title"), adminKeyboard(lang));
-    }
-    if (data === "admin:stats") {
-      const s = await getStats(env);
-      const text = t(lang, "stats_text", { users: s.users, products: s.products, orders: s.orders, revenue: fmtPrice(s.revenue) });
-      return editMessage(env, chatId, messageId, text, kb([[{ text: t(lang, "back"), callback_data: "menu:admin" }]]));
-    }
-    if (data === "admin:add") {
-      await setState(env, from.id, "add_product", 0, {});
-      return editMessage(env, chatId, messageId, t(lang, "add_product_started"), kb([[{ text: t(lang, "cancel"), callback_data: "admin:cancel_state" }]]));
-    }
-    if (data === "admin:products") {
-      const products = await listProducts(env, { activeOnly: true, limit: 20 });
-      if (!products.length) {
-        return editMessage(env, chatId, messageId, t(lang, "no_admin_products"), kb([[{ text: t(lang, "back"), callback_data: "menu:admin" }]]));
-      }
-      const rows = products.map((p) => [{
-        text: `${lang === "en" ? p.name_en : p.name_fa} — ${fmtPrice(p.price)} ✖️`,
-        callback_data: `admin:del:${p.id}`,
-      }]);
-      rows.push([{ text: t(lang, "back"), callback_data: "menu:admin" }]);
-      return editMessage(env, chatId, messageId, t(lang, "manage_products_title"), kb(rows));
-    }
-    if (data.startsWith("admin:del:")) {
-      const id = parseInt(data.split(":").pop(), 10);
-      await env.DB.prepare("UPDATE products SET is_active = 0 WHERE id = ?").bind(id).run();
-      return editMessage(env, chatId, messageId, t(lang, "product_deactivated", { id }), kb([[{ text: t(lang, "back"), callback_data: "menu:admin" }]]));
-    }
-    if (data === "admin:orders") {
-      const orders = await listRecentOrders(env, 10);
-      if (!orders.length) {
-        return editMessage(env, chatId, messageId, t(lang, "no_orders"), kb([[{ text: t(lang, "back"), callback_data: "menu:admin" }]]));
-      }
-      const lines = orders.map((o) => {
-        const name = lang === "en" ? o.name_en || "—" : o.name_fa || "—";
-        return `#${o.id} • ${esc(name)}\n👤 ${esc(o.first_name || "")} (${o.user_id}) • ${fmtPrice(o.total_price)} • ${statusLabel(lang, o.status)}`;
-      });
-      return editMessage(env, chatId, messageId, `${t(lang, "recent_orders_title")}\n\n${lines.join("\n\n")}`, kb([[{ text: t(lang, "back"), callback_data: "menu:admin" }]]));
-    }
-    if (data === "admin:broadcast") {
-      await setState(env, from.id, "broadcast", 0, {});
-      return editMessage(env, chatId, messageId, t(lang, "broadcast_prompt"), kb([[{ text: t(lang, "cancel"), callback_data: "admin:cancel_state" }]]));
-    }
-    if (data === "admin:cancel_state") {
-      await clearState(env, from.id);
-      return editMessage(env, chatId, messageId, t(lang, "cancelled"), adminKeyboard(lang));
-    }
+    const minTopup = parseStrictInt(settings.min_topup, { min: 1 }) ?? 10000;
+    const amt = parseStrictInt(data.slice("wal:amt:".length), { min: minTopup, max: 1_000_000_000 });
+    if (amt === null) return showTopupAmounts(env, settings, chatId, lang, sourceMsg);
+    return startTopupReceiptStep(env, settings, chatId, lang, from.id, amt, sourceMsg);
+  }
+  if (data.startsWith("wal:tx:")) {
+    return showWalletTransactions(env, settings, chatId, lang, from.id, parsePage(data.slice("wal:tx:".length)), sourceMsg);
+  }
+  if (data.startsWith("wal:reqs:")) {
+    return showUserTopups(env, settings, chatId, lang, from.id, parsePage(data.slice("wal:reqs:".length)), sourceMsg);
+  }
+  if (data === "wal:cancel") {
+    await clearState(env, from.id);
+    return showWallet(env, settings, chatId, lang, userRow || { id: from.id, wallet_balance: 0 }, sourceMsg);
   }
 
-  return editMessage(env, chatId, messageId, t(lang, "unknown_action"), backKeyboard(lang));
+  // Info pages
+  if (data === "menu:about") return showAbout(env, settings, chatId, lang, sourceMsg);
+  if (data === "menu:help") return showHelp(env, settings, chatId, lang, sourceMsg);
+  if (data === "menu:support") return showSupport(env, settings, chatId, lang, sourceMsg);
+
+  return renderView(
+    env,
+    chatId,
+    sourceMsg,
+    t(lang, "unknown_action"),
+    kb([[{ text: t(lang, "main_menu_btn"), callback_data: "menu:main" }]])
+  );
 }
 
-// ---------------- Worker entry ----------------
+// ---------------- Worker Entry ----------------
+
+function extractSetupSecret(request) {
+  const header = request.headers.get("x-setup-secret");
+  if (header) return header;
+  const auth = request.headers.get("authorization") || "";
+  if (auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
+  return "";
+}
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    // Health / home page
+    // Minimal public status responses (avoid leaking config/endpoint details)
     if (url.pathname === "/" && request.method === "GET") {
-      const hasToken = !!env.BOT_TOKEN;
-      const hasDb = !!env.DB;
-      return new Response(
-        `✅ Telegram Shop Bot is running!\n\nBOT_TOKEN: ${hasToken ? "set ✔️" : "NOT set ❌"}\nD1 Database: ${hasDb ? "connected ✔️" : "NOT bound ❌"}\n\nWebhook: POST ${url.origin}/webhook\nSetup: GET ${url.origin}/set-webhook?secret=YOUR_WEBHOOK_SECRET`,
-        { headers: { "content-type": "text/plain; charset=utf-8" } }
-      );
+      return new Response("OK", { headers: { "content-type": "text/plain; charset=utf-8" } });
     }
 
-    if (url.pathname === "/health") {
-      return Response.json({ ok: true, token: !!env.BOT_TOKEN, db: !!env.DB });
+    if (url.pathname === "/health" && request.method === "GET") {
+      return Response.json({ ok: true });
     }
 
-    // One-click webhook setup (protected by WEBHOOK_SECRET)
+    // Webhook setup endpoint: POST only, secret sent via header (never leaked in URL query string)
     if (url.pathname === "/set-webhook") {
-      const secret = url.searchParams.get("secret") || "";
-      if (!env.WEBHOOK_SECRET || secret !== env.WEBHOOK_SECRET) {
-        return new Response("Unauthorized. Set WEBHOOK_SECRET secret first, then open /set-webhook?secret=...", { status: 401 });
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed. Send POST with header `x-setup-secret` or run scripts/set-webhook.sh.", {
+          status: 405,
+          headers: { allow: "POST" },
+        });
       }
-      if (!env.BOT_TOKEN) return new Response("BOT_TOKEN is not set", { status: 500 });
+      if (!env.WEBHOOK_SECRET) {
+        return new Response("WEBHOOK_SECRET is not configured", { status: 500 });
+      }
+      const provided = extractSetupSecret(request);
+      if (!provided || !timingSafeEqual(provided, env.WEBHOOK_SECRET)) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      if (!env.BOT_TOKEN) {
+        return new Response("BOT_TOKEN is not configured", { status: 500 });
+      }
       const webhookUrl = `${url.origin}/webhook`;
       const result = await tg(env, "setWebhook", {
         url: webhookUrl,
@@ -723,19 +383,21 @@ export default {
         drop_pending_updates: false,
       });
       const info = await tg(env, "getWebhookInfo", {});
-      return Response.json({ setWebhook: result, info }, { headers: { "content-type": "application/json" } });
+      return Response.json({ setWebhook: result, info });
     }
 
-    // Telegram webhook
+    // Telegram webhook endpoint (fail-closed if WEBHOOK_SECRET is missing)
     if (url.pathname === "/webhook") {
-      if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
-
-      // Verify Telegram secret token header
-      if (env.WEBHOOK_SECRET) {
-        const header = request.headers.get("x-telegram-bot-api-secret-token");
-        if (header !== env.WEBHOOK_SECRET) {
-          return new Response("Unauthorized", { status: 401 });
-        }
+      if (request.method !== "POST") {
+        return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST" } });
+      }
+      if (!env.WEBHOOK_SECRET) {
+        console.error("Refusing /webhook request because WEBHOOK_SECRET is not set");
+        return new Response("WEBHOOK_SECRET is not configured", { status: 500 });
+      }
+      const header = request.headers.get("x-telegram-bot-api-secret-token") || "";
+      if (!header || !timingSafeEqual(header, env.WEBHOOK_SECRET)) {
+        return new Response("Unauthorized", { status: 401 });
       }
 
       let update;
@@ -744,18 +406,22 @@ export default {
       } catch {
         return new Response("Bad Request", { status: 400 });
       }
+      if (!update || typeof update !== "object") {
+        return new Response("Bad Request", { status: 400 });
+      }
 
-      // Respond quickly, process in background
-      ctx.waitUntil(
-        (async () => {
-          try {
-            if (update.message) await handleMessage(env, update.message);
-            else if (update.callback_query) await handleCallback(env, update.callback_query);
-          } catch (e) {
-            console.error("Update handling failed", e);
-          }
-        })()
-      );
+      const work = (async () => {
+        try {
+          if (update.message) await handleMessage(env, update.message);
+          else if (update.callback_query) await handleCallback(env, update.callback_query);
+        } catch (e) {
+          console.error("Update handling failed", e);
+        }
+      })();
+
+      if (ctx?.waitUntil) ctx.waitUntil(work);
+      else await work;
+
       return Response.json({ ok: true });
     }
 

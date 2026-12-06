@@ -1,0 +1,1365 @@
+// Complete Admin Panel: stats, products CRUD, orders management, top-up approvals,
+// user & wallet management, full dynamic settings editor, and safe batched broadcast.
+
+import { t } from "./i18n.js";
+import {
+  adjustWallet,
+  approveOrder,
+  awardReferralCommission,
+  cancelOrder,
+  clearState,
+  countBroadcastTargets,
+  countOrders,
+  countProducts,
+  countTopupRequests,
+  countUsers,
+  countWalletTransactions,
+  createProduct,
+  deleteProductSafe,
+  fetchBroadcastBatch,
+  getAdminCounters,
+  getFullStats,
+  getOrder,
+  getProduct,
+  getState,
+  getTopupRequest,
+  getUser,
+  getUserProfileStats,
+  listOrders,
+  listProducts,
+  listTopupRequests,
+  listUsers,
+  listWalletTransactions,
+  reviewTopupRequest,
+  searchUsers,
+  setSetting,
+  setState,
+  toggleProductActive,
+  toggleUserBan,
+  updateProductField,
+} from "./db.js";
+import { adminMenuKeyboard, kb, paginationRow } from "./keyboards.js";
+import {
+  SETTING_BY_CODE,
+  SETTING_GROUPS,
+  SETTINGS_DEF,
+  currencyLabel,
+  getPageSize,
+  settingHint,
+  settingLabel,
+  supportHandle,
+  validateSettingInput,
+} from "./settings-schema.js";
+import { notifyUser, notifyUserPhoto, renderPhotoView, renderView, sendMessage } from "./telegram.js";
+import {
+  esc,
+  extractPhotoFileId,
+  fmtPrice,
+  formatShortDate,
+  isAdmin,
+  isValidImageRef,
+  parseCommand,
+  parsePage,
+  parsePositiveId,
+  parseStrictInt,
+  truncate,
+  userLink,
+} from "./utils.js";
+import {
+  payMethodLabel,
+  productName,
+  sendReferralCommissionNotification,
+  statusLabel,
+  txTypeLabel,
+} from "./views.js";
+
+// Keeps each Worker invocation well under Cloudflare Workers Free Tier's 50-subrequest limit.
+export const BROADCAST_BATCH_SIZE = 30;
+
+const PRODUCT_FIELD_MAP = {
+  nf: { col: "name_fa", kind: "required", labelKey: "edit_name_fa" },
+  ne: { col: "name_en", kind: "required", labelKey: "edit_name_en" },
+  df: { col: "description_fa", kind: "text", labelKey: "edit_desc_fa" },
+  de: { col: "description_en", kind: "text", labelKey: "edit_desc_en" },
+  pr: { col: "price", kind: "num", labelKey: "edit_price" },
+  st: { col: "stock", kind: "num", labelKey: "edit_stock" },
+  im: { col: "image_url", kind: "image", labelKey: "edit_image" },
+};
+
+const ORDER_FILTERS = {
+  a: { status: null, labelKey: "filter_all" },
+  p: { status: "pending", labelKey: "filter_pending" },
+  d: { status: "paid", labelKey: "filter_paid" },
+  c: { status: "cancelled", labelKey: "filter_cancelled" },
+};
+
+const TOPUP_FILTERS = {
+  p: { status: "pending", labelKey: "filter_pending" },
+  a: { status: null, labelKey: "filter_all" },
+};
+
+const ADD_STEPS = [
+  { key: "name_fa", promptKey: "add_product_started" },
+  { key: "name_en", promptKey: "step_name_en" },
+  { key: "description_fa", promptKey: "step_desc_fa" },
+  { key: "description_en", promptKey: "step_desc_en" },
+  { key: "price", promptKey: "step_price" },
+  { key: "stock", promptKey: "step_stock" },
+  { key: "image_url", promptKey: "step_image" },
+];
+
+// ---------------- Home & Stats ----------------
+
+export async function showAdminPanel(env, settings, chatId, lang, sourceMsg = null) {
+  const counters = await getAdminCounters(env);
+  let title = t(lang, "admin_title");
+  if (settings.maintenance_mode === "1") {
+    title = `${t(lang, "maintenance_banner")}\n\n${title}`;
+  }
+  return renderView(env, chatId, sourceMsg, title, adminMenuKeyboard(lang, counters));
+}
+
+export async function showAdminStats(env, settings, chatId, lang, sourceMsg = null) {
+  const s = await getFullStats(env);
+  const cur = esc(currencyLabel(settings, lang));
+  const text = t(lang, "stats_text", {
+    users: fmtPrice(s.users),
+    users_7d: fmtPrice(s.users7d),
+    blocked: fmtPrice(s.blocked),
+    banned: fmtPrice(s.banned),
+    products_active: fmtPrice(s.productsActive),
+    products_total: fmtPrice(s.productsTotal),
+    orders_total: fmtPrice(s.ordersTotal),
+    orders_paid: fmtPrice(s.ordersPaid),
+    orders_pending: fmtPrice(s.ordersPending),
+    orders_cancelled: fmtPrice(s.ordersCancelled),
+    revenue_paid: fmtPrice(s.revenuePaid),
+    revenue_pending: fmtPrice(s.revenuePending),
+    total_wallet: fmtPrice(s.totalWallet),
+    pending_topups: fmtPrice(s.pendingTopups),
+    pending_topups_sum: fmtPrice(s.pendingTopupsSum),
+    referrals_count: fmtPrice(s.referralsCount),
+    referrals_paid: fmtPrice(s.referralsPaid),
+    currency: cur,
+  });
+  return renderView(
+    env,
+    chatId,
+    sourceMsg,
+    text,
+    kb([
+      [{ text: "🔄", callback_data: "adm:stats" }],
+      [{ text: t(lang, "back"), callback_data: "menu:admin" }],
+    ])
+  );
+}
+
+// ---------------- Products CRUD ----------------
+
+async function showAdminProducts(env, settings, chatId, lang, page = 0, sourceMsg = null) {
+  const pageSize = Math.max(getPageSize(settings), 6);
+  const total = await countProducts(env, { activeOnly: false });
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const products = await listProducts(env, { activeOnly: false, limit: pageSize, offset: safePage * pageSize });
+
+  if (!products.length) {
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "no_admin_products"),
+      kb([
+        [{ text: t(lang, "admin_add_product"), callback_data: "adm:add" }],
+        [{ text: t(lang, "back"), callback_data: "menu:admin" }],
+      ])
+    );
+  }
+
+  const rows = products.map((p) => {
+    const icon = p.is_active ? (p.stock > 0 ? "✅" : "⚠️") : "🚫";
+    return [
+      {
+        text: `${icon} #${p.id} ${truncate(productName(p, lang), 26)} — ${fmtPrice(p.price)} (${p.stock})`,
+        callback_data: `adm:p:${p.id}`,
+      },
+    ];
+  });
+
+  const nav = paginationRow(safePage, totalPages, "adm:prods:");
+  if (nav) rows.push(nav);
+  rows.push([{ text: t(lang, "admin_add_product"), callback_data: "adm:add" }]);
+  rows.push([{ text: t(lang, "back"), callback_data: "menu:admin" }]);
+
+  return renderView(env, chatId, sourceMsg, t(lang, "manage_products_title", { total }), kb(rows));
+}
+
+async function showAdminProductDetail(env, settings, chatId, lang, productId, sourceMsg = null) {
+  const p = await getProduct(env, productId);
+  if (!p) {
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "product_not_found"),
+      kb([[{ text: t(lang, "back"), callback_data: "adm:prods:0" }]])
+    );
+  }
+
+  const cur = esc(currencyLabel(settings, lang));
+  const text = t(lang, "admin_prod_detail", {
+    id: p.id,
+    status: p.is_active ? t(lang, "active_label") : t(lang, "inactive_label"),
+    name_fa: esc(p.name_fa || "—"),
+    name_en: esc(p.name_en || "—"),
+    price: fmtPrice(p.price),
+    currency: cur,
+    stock: fmtPrice(p.stock),
+    has_image: p.image_url ? t(lang, "has_image_yes") : t(lang, "has_image_no"),
+    desc_fa: esc(truncate(p.description_fa || "—", 300)),
+    desc_en: esc(truncate(p.description_en || "—", 300)),
+  });
+
+  const rows = [
+    [
+      { text: t(lang, "edit_name_fa"), callback_data: `adm:pe:${p.id}:nf` },
+      { text: t(lang, "edit_name_en"), callback_data: `adm:pe:${p.id}:ne` },
+    ],
+    [
+      { text: t(lang, "edit_desc_fa"), callback_data: `adm:pe:${p.id}:df` },
+      { text: t(lang, "edit_desc_en"), callback_data: `adm:pe:${p.id}:de` },
+    ],
+    [
+      { text: t(lang, "edit_price"), callback_data: `adm:pe:${p.id}:pr` },
+      { text: t(lang, "edit_stock"), callback_data: `adm:pe:${p.id}:st` },
+      { text: t(lang, "edit_image"), callback_data: `adm:pe:${p.id}:im` },
+    ],
+    [
+      {
+        text: p.is_active ? t(lang, "toggle_deactivate") : t(lang, "toggle_activate"),
+        callback_data: `adm:ptog:${p.id}`,
+      },
+      { text: t(lang, "delete_product_btn"), callback_data: `adm:pdel:${p.id}` },
+    ],
+    [{ text: t(lang, "back"), callback_data: "adm:prods:0" }],
+  ];
+
+  return renderView(env, chatId, sourceMsg, text, kb(rows));
+}
+
+// ---------------- Orders Management ----------------
+
+async function showAdminOrders(env, settings, chatId, lang, filterCode = "a", page = 0, sourceMsg = null) {
+  const f = ORDER_FILTERS[filterCode] || ORDER_FILTERS.a;
+  const code = filterCode in ORDER_FILTERS ? filterCode : "a";
+  const pageSize = Math.max(getPageSize(settings), 6);
+  const total = await countOrders(env, f.status);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const orders = await listOrders(env, { status: f.status, limit: pageSize, offset: safePage * pageSize });
+
+  const filterRow = Object.entries(ORDER_FILTERS).map(([k, info]) => ({
+    text: (k === code ? "• " : "") + t(lang, info.labelKey),
+    callback_data: `adm:ords:${k}:0`,
+  }));
+
+  const rows = [filterRow];
+  if (!orders.length) {
+    rows.push([{ text: t(lang, "back"), callback_data: "menu:admin" }]);
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      `${t(lang, "admin_orders_title", { filter: t(lang, f.labelKey), total })}\n\n${t(lang, "no_orders")}`,
+      kb(rows)
+    );
+  }
+
+  const iconMap = { pending: "⏳", paid: "✅", cancelled: "❌" };
+  for (const o of orders) {
+    const ic = iconMap[o.status] || "⏳";
+    rows.push([
+      {
+        text: `${ic} #${o.id} ${truncate(productName(o, lang), 18)} ×${o.quantity || 1} — ${fmtPrice(o.total_price)}`,
+        callback_data: `adm:o:${o.id}`,
+      },
+    ]);
+  }
+
+  const nav = paginationRow(safePage, totalPages, `adm:ords:${code}:`);
+  if (nav) rows.push(nav);
+  rows.push([{ text: t(lang, "back"), callback_data: "menu:admin" }]);
+
+  return renderView(
+    env,
+    chatId,
+    sourceMsg,
+    t(lang, "admin_orders_title", { filter: t(lang, f.labelKey), total }),
+    kb(rows)
+  );
+}
+
+async function showAdminOrderDetail(env, settings, chatId, lang, orderId, sourceMsg = null) {
+  const o = await getOrder(env, orderId);
+  if (!o) {
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "unknown_action"),
+      kb([[{ text: t(lang, "back"), callback_data: "adm:ords:a:0" }]])
+    );
+  }
+  const cur = esc(currencyLabel(settings, lang));
+  const text = t(lang, "admin_order_detail", {
+    id: o.id,
+    status: statusLabel(lang, o.status),
+    customer: userLink(o.user_id, o.first_name, o.username),
+    user_id: o.user_id,
+    product: esc(productName(o, lang)),
+    qty: o.quantity || 1,
+    price: fmtPrice(o.total_price),
+    currency: cur,
+    method: payMethodLabel(lang, o.payment_method),
+    date: formatShortDate(o.created_at),
+    refund_line: o.refunded ? t(lang, "order_refunded_line") : "",
+  });
+
+  const rows = [];
+  if (o.status === "pending") {
+    rows.push([{ text: t(lang, "btn_approve_order"), callback_data: `adm:opay:${o.id}` }]);
+    rows.push([{ text: t(lang, "btn_cancel_order"), callback_data: `adm:ocan:${o.id}` }]);
+  } else if (o.status === "paid") {
+    if (!o.refunded && o.total_price > 0) {
+      rows.push([{ text: t(lang, "btn_cancel_refund"), callback_data: `adm:ocanr:${o.id}` }]);
+    }
+    rows.push([{ text: t(lang, "btn_cancel_no_refund"), callback_data: `adm:ocann:${o.id}` }]);
+  }
+  rows.push([
+    { text: "👤", callback_data: `adm:u:${o.user_id}` },
+    { text: t(lang, "back"), callback_data: "adm:ords:a:0" },
+  ]);
+
+  return renderView(env, chatId, sourceMsg, text, kb(rows));
+}
+
+// ---------------- Top-Up Requests ----------------
+
+async function showAdminTopups(env, settings, chatId, lang, filterCode = "p", page = 0, sourceMsg = null) {
+  const f = TOPUP_FILTERS[filterCode] || TOPUP_FILTERS.p;
+  const code = filterCode in TOPUP_FILTERS ? filterCode : "p";
+  const pageSize = Math.max(getPageSize(settings), 6);
+  const total = await countTopupRequests(env, f.status);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const items = await listTopupRequests(env, { status: f.status, limit: pageSize, offset: safePage * pageSize });
+  const cur = currencyLabel(settings, lang);
+
+  const filterRow = Object.entries(TOPUP_FILTERS).map(([k, info]) => ({
+    text: (k === code ? "• " : "") + t(lang, info.labelKey),
+    callback_data: `adm:tops:${k}:0`,
+  }));
+
+  const rows = [filterRow];
+  if (!items.length) {
+    rows.push([{ text: t(lang, "back"), callback_data: "menu:admin" }]);
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      `${t(lang, "admin_topups_title", { filter: t(lang, f.labelKey), total })}\n\n${t(lang, "no_topups")}`,
+      kb(rows)
+    );
+  }
+
+  const iconMap = { pending: "⏳", approved: "✅", rejected: "❌" };
+  for (const r of items) {
+    const ic = iconMap[r.status] || "⏳";
+    rows.push([
+      {
+        text: `${ic} #${r.id} ${truncate(r.first_name || String(r.user_id), 16)} — ${fmtPrice(r.amount)} ${cur}`,
+        callback_data: `adm:t:${r.id}`,
+      },
+    ]);
+  }
+
+  const nav = paginationRow(safePage, totalPages, `adm:tops:${code}:`);
+  if (nav) rows.push(nav);
+  rows.push([{ text: t(lang, "back"), callback_data: "menu:admin" }]);
+
+  return renderView(
+    env,
+    chatId,
+    sourceMsg,
+    t(lang, "admin_topups_title", { filter: t(lang, f.labelKey), total }),
+    kb(rows)
+  );
+}
+
+async function showAdminTopupDetail(env, settings, chatId, lang, topupId, sourceMsg = null) {
+  const req = await getTopupRequest(env, topupId);
+  if (!req) {
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "unknown_action"),
+      kb([[{ text: t(lang, "back"), callback_data: "adm:tops:p:0" }]])
+    );
+  }
+  const cur = esc(currencyLabel(settings, lang));
+  const text = t(lang, "admin_topup_detail", {
+    id: req.id,
+    status: t(lang, `topup_status_${req.status || "pending"}`),
+    customer: userLink(req.user_id, req.first_name, req.username),
+    user_id: req.user_id,
+    amount: fmtPrice(req.amount),
+    currency: cur,
+    receipt: req.receipt_text ? esc(truncate(req.receipt_text, 400)) : req.receipt_file_id ? "📸" : "—",
+    date: formatShortDate(req.created_at),
+  });
+
+  const rows = [];
+  if (req.status === "pending") {
+    rows.push([
+      { text: t(lang, "btn_approve_topup"), callback_data: `adm:tapp:${req.id}` },
+      { text: t(lang, "btn_reject_topup"), callback_data: `adm:trej:${req.id}` },
+    ]);
+  }
+  rows.push([
+    { text: "👤", callback_data: `adm:u:${req.user_id}` },
+    { text: t(lang, "back"), callback_data: "adm:tops:p:0" },
+  ]);
+
+  if (req.receipt_file_id) {
+    return renderPhotoView(env, chatId, sourceMsg, req.receipt_file_id, text, text, kb(rows));
+  }
+  return renderView(env, chatId, sourceMsg, text, kb(rows));
+}
+
+// ---------------- Users & Wallet Management ----------------
+
+async function showAdminUsers(env, settings, chatId, lang, page = 0, sourceMsg = null) {
+  const pageSize = Math.max(getPageSize(settings), 6);
+  const total = await countUsers(env);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const users = await listUsers(env, { limit: pageSize, offset: safePage * pageSize });
+
+  const rows = [[{ text: t(lang, "btn_search_user"), callback_data: "adm:usearch" }]];
+  for (const u of users) {
+    const ic = u.is_banned ? "🚫" : u.is_blocked ? "🔇" : "👤";
+    const label = u.first_name || (u.username ? `@${u.username}` : String(u.id));
+    rows.push([
+      {
+        text: `${ic} ${truncate(label, 20)} (${u.id}) — 💳 ${fmtPrice(u.wallet_balance || 0)}`,
+        callback_data: `adm:u:${u.id}`,
+      },
+    ]);
+  }
+
+  const nav = paginationRow(safePage, totalPages, "adm:usrs:");
+  if (nav) rows.push(nav);
+  rows.push([{ text: t(lang, "back"), callback_data: "menu:admin" }]);
+
+  return renderView(env, chatId, sourceMsg, t(lang, "admin_users_title", { total }), kb(rows));
+}
+
+async function showAdminUserDetail(env, settings, chatId, lang, targetId, sourceMsg = null) {
+  const u = await getUser(env, targetId);
+  if (!u) {
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "search_user_empty"),
+      kb([[{ text: t(lang, "back"), callback_data: "adm:usrs:0" }]])
+    );
+  }
+  const stats = await getUserProfileStats(env, u.id);
+  const cur = esc(currencyLabel(settings, lang));
+  const status = u.is_banned
+    ? t(lang, "user_status_banned")
+    : u.is_blocked
+      ? t(lang, "user_status_blocked")
+      : t(lang, "user_status_ok");
+  const refStr = stats.referrer
+    ? userLink(stats.referrer.id, stats.referrer.first_name, stats.referrer.username)
+    : t(lang, "no_referrer");
+
+  const text = t(lang, "admin_user_detail", {
+    customer: userLink(u.id, [u.first_name, u.last_name].filter(Boolean).join(" "), u.username),
+    id: u.id,
+    lang: u.language_code === "en" ? "🇬🇧 EN" : "🇮🇷 FA",
+    status,
+    referrer: refStr,
+    joined: formatShortDate(u.created_at),
+    last_seen: formatShortDate(u.last_seen_at),
+    balance: fmtPrice(u.wallet_balance || 0),
+    currency: cur,
+    orders_count: stats.ordersCount,
+    spent: fmtPrice(stats.totalSpent),
+    ref_count: stats.refCount,
+    ref_earned: fmtPrice(stats.refEarned),
+  });
+
+  const rows = [
+    [
+      { text: t(lang, "btn_credit_wallet"), callback_data: `adm:uadd:${u.id}` },
+      { text: t(lang, "btn_debit_wallet"), callback_data: `adm:usub:${u.id}` },
+    ],
+    [{ text: t(lang, "btn_user_tx"), callback_data: `adm:utx:${u.id}:0` }],
+  ];
+  if (!isAdmin(u.id, env)) {
+    rows.push([
+      {
+        text: u.is_banned ? t(lang, "btn_unban_user") : t(lang, "btn_ban_user"),
+        callback_data: `adm:uban:${u.id}`,
+      },
+    ]);
+  }
+  rows.push([{ text: t(lang, "back"), callback_data: "adm:usrs:0" }]);
+
+  return renderView(env, chatId, sourceMsg, text, kb(rows));
+}
+
+async function showAdminUserTransactions(env, settings, chatId, lang, targetId, page = 0, sourceMsg = null) {
+  const pageSize = Math.max(getPageSize(settings), 6);
+  const total = await countWalletTransactions(env, targetId);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const txs = await listWalletTransactions(env, targetId, { limit: pageSize, offset: safePage * pageSize });
+  const cur = esc(currencyLabel(settings, lang));
+
+  let text;
+  if (!txs.length) {
+    text = t(lang, "wallet_tx_empty");
+  } else {
+    const lines = txs.map((tx) => {
+      const sign = tx.amount >= 0 ? "+" : "-";
+      const note = tx.note ? ` • ${esc(truncate(tx.note, 50))}` : "";
+      return `${txTypeLabel(lang, tx.type)}: <b>${sign}${fmtPrice(Math.abs(tx.amount))} ${cur}</b>\n💳 ${fmtPrice(tx.balance_after)} ${cur}${note} • <i>${formatShortDate(tx.created_at)}</i>`;
+    });
+    text = `📜 <code>${targetId}</code>\n\n${lines.join("\n\n")}`;
+  }
+
+  const rows = [];
+  const nav = paginationRow(safePage, totalPages, `adm:utx:${targetId}:`);
+  if (nav) rows.push(nav);
+  rows.push([{ text: t(lang, "back"), callback_data: `adm:u:${targetId}` }]);
+  return renderView(env, chatId, sourceMsg, text, kb(rows));
+}
+
+// ---------------- Dynamic Settings Editor ----------------
+
+async function showSettingsHub(env, chatId, lang, sourceMsg = null) {
+  const rows = SETTING_GROUPS.map((g) => [{ text: t(lang, g.labelKey), callback_data: `adm:setg:${g.id}` }]);
+  rows.push([{ text: t(lang, "back"), callback_data: "menu:admin" }]);
+  return renderView(env, chatId, sourceMsg, t(lang, "settings_hub_title"), kb(rows));
+}
+
+async function showSettingsGroup(env, settings, chatId, lang, groupId, sourceMsg = null) {
+  const group = SETTING_GROUPS.find((g) => g.id === groupId);
+  if (!group) return showSettingsHub(env, chatId, lang, sourceMsg);
+
+  const defs = SETTINGS_DEF.filter((d) => d.group === groupId);
+  const lines = [`⚙️ <b>${t(lang, group.labelKey)}</b>`, ""];
+  const rows = [];
+
+  for (const def of defs) {
+    const val = settings[def.key] ?? "";
+    const lbl = settingLabel(def, lang);
+    if (def.type === "bool") {
+      const on = val === "1";
+      lines.push(`• ${lbl}: <b>${on ? "✅ ON" : "❌ OFF"}</b>`);
+      rows.push([{ text: `${on ? "✅" : "❌"} ${lbl}`, callback_data: `adm:sett:${def.code}` }]);
+    } else {
+      const preview = val ? esc(truncate(val.replace(/\s+/g, " "), 40)) : `<i>${t(lang, "setting_default_tag")}</i>`;
+      lines.push(`• ${lbl}: ${preview}`);
+      rows.push([{ text: `✏️ ${lbl}`, callback_data: `adm:sete:${def.code}` }]);
+    }
+  }
+
+  rows.push([{ text: t(lang, "back"), callback_data: "adm:set" }]);
+  return renderView(env, chatId, sourceMsg, lines.join("\n"), kb(rows));
+}
+
+// ---------------- Safe Batched Broadcast ----------------
+
+async function runBroadcastBatch(env, settings, chatId, adminId, lang, sourceMsg = null) {
+  const stateRow = await getState(env, adminId);
+  if (!stateRow || stateRow.state !== "broadcast_ready") {
+    return renderView(env, chatId, sourceMsg, t(lang, "unknown_action"), adminMenuKeyboard(lang, await getAdminCounters(env)));
+  }
+
+  const d = stateRow.data || {};
+  const batchIds = await fetchBroadcastBatch(env, {
+    afterId: d.afterId || 0,
+    excludeId: adminId,
+    limit: BROADCAST_BATCH_SIZE,
+  });
+
+  let ok = d.ok || 0;
+  let fail = d.fail || 0;
+  let blocked = d.blocked || 0;
+  let lastId = d.afterId || 0;
+
+  // Escape HTML so special chars like `<` or `&` NEVER crash the broadcast
+  const safeText = esc(d.text || "");
+
+  for (const uid of batchIds) {
+    lastId = uid;
+    const res = d.photoFileId
+      ? await notifyUserPhoto(env, uid, d.photoFileId, safeText)
+      : await notifyUser(env, uid, safeText);
+    if (res.ok) ok++;
+    else {
+      fail++;
+      if (res.blocked) blocked++;
+    }
+  }
+
+  // Check if any recipients remain after lastId
+  const nextPeek =
+    batchIds.length === BROADCAST_BATCH_SIZE
+      ? await fetchBroadcastBatch(env, { afterId: lastId, excludeId: adminId, limit: 1 })
+      : [];
+
+  if (nextPeek.length > 0) {
+    const remainingRow = await env.DB.prepare(
+      "SELECT COUNT(*) AS c FROM users WHERE is_blocked = 0 AND is_banned = 0 AND id != ? AND id > ?"
+    )
+      .bind(adminId, lastId)
+      .first();
+    const remaining = remainingRow?.c || 1;
+    await setState(env, adminId, "broadcast_ready", 1, { ...d, afterId: lastId, ok, fail, blocked });
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "broadcast_progress", { ok, fail, blocked, remaining }),
+      kb([
+        [{ text: t(lang, "broadcast_continue_btn", { remaining }), callback_data: "adm:bcnext" }],
+        [{ text: t(lang, "cancel"), callback_data: "adm:cancel" }],
+      ])
+    );
+  }
+
+  await clearState(env, adminId);
+  const counters = await getAdminCounters(env);
+  return renderView(env, chatId, sourceMsg, t(lang, "broadcast_done", { ok, fail, blocked }), adminMenuKeyboard(lang, counters));
+}
+
+// ---------------- Admin Callback Router ----------------
+
+export async function handleAdminCallback(env, settings, cb, lang, data, answerCb) {
+  const from = cb.from;
+  const chatId = cb.message.chat.id;
+  const sourceMsg = cb.message;
+
+  if (!isAdmin(from.id, env)) {
+    await answerCb(t(lang, "admin_only"), true);
+    return;
+  }
+
+  if (data === "menu:admin") {
+    await answerCb();
+    return showAdminPanel(env, settings, chatId, lang, sourceMsg);
+  }
+
+  if (data === "adm:stats") {
+    await answerCb();
+    return showAdminStats(env, settings, chatId, lang, sourceMsg);
+  }
+
+  if (data === "adm:cancel") {
+    await clearState(env, from.id);
+    await answerCb(t(lang, "cancelled"));
+    return showAdminPanel(env, settings, chatId, lang, sourceMsg);
+  }
+
+  // ---- Products ----
+  if (data.startsWith("adm:prods:")) {
+    await answerCb();
+    const page = parsePage(data.slice("adm:prods:".length));
+    return showAdminProducts(env, settings, chatId, lang, page, sourceMsg);
+  }
+
+  if (data === "adm:add") {
+    await answerCb();
+    await setState(env, from.id, "add_product", 0, {});
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "add_product_started"),
+      kb([[{ text: t(lang, "cancel"), callback_data: "adm:cancel" }]])
+    );
+  }
+
+  if (data.startsWith("adm:p:")) {
+    await answerCb();
+    const id = parsePositiveId(data.slice("adm:p:".length));
+    if (!id) return showAdminProducts(env, settings, chatId, lang, 0, sourceMsg);
+    return showAdminProductDetail(env, settings, chatId, lang, id, sourceMsg);
+  }
+
+  if (data.startsWith("adm:pe:")) {
+    await answerCb();
+    const parts = data.split(":");
+    const id = parsePositiveId(parts[2]);
+    const fCode = parts[3];
+    const spec = PRODUCT_FIELD_MAP[fCode];
+    if (!id || !spec) return showAdminProducts(env, settings, chatId, lang, 0, sourceMsg);
+
+    await setState(env, from.id, "edit_product", 0, { productId: id, fieldCode: fCode });
+    const promptKey =
+      spec.kind === "num"
+        ? "edit_field_prompt_num"
+        : spec.kind === "image"
+          ? "edit_field_prompt_img"
+          : spec.kind === "required"
+            ? "edit_field_prompt_required"
+            : "edit_field_prompt_text";
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, promptKey, { label: t(lang, spec.labelKey) }),
+      kb([[{ text: t(lang, "cancel"), callback_data: "adm:cancel" }]])
+    );
+  }
+
+  if (data.startsWith("adm:ptog:")) {
+    const id = parsePositiveId(data.slice("adm:ptog:".length));
+    if (!id) {
+      await answerCb();
+      return;
+    }
+    await toggleProductActive(env, id);
+    await answerCb(t(lang, "product_updated", { id }));
+    return showAdminProductDetail(env, settings, chatId, lang, id, sourceMsg);
+  }
+
+  if (data.startsWith("adm:pdel:")) {
+    await answerCb();
+    const id = parsePositiveId(data.slice("adm:pdel:".length));
+    const p = id ? await getProduct(env, id) : null;
+    if (!p) return showAdminProducts(env, settings, chatId, lang, 0, sourceMsg);
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "delete_product_confirm", { id: p.id, name: esc(productName(p, lang)) }),
+      kb([
+        [{ text: t(lang, "yes_confirm"), callback_data: `adm:pdelc:${p.id}` }],
+        [{ text: t(lang, "cancel"), callback_data: `adm:p:${p.id}` }],
+      ])
+    );
+  }
+
+  if (data.startsWith("adm:pdelc:")) {
+    const id = parsePositiveId(data.slice("adm:pdelc:".length));
+    if (!id) {
+      await answerCb();
+      return;
+    }
+    const res = await deleteProductSafe(env, id);
+    if (!res.ok) {
+      if (res.reason === "has_orders") {
+        await answerCb(t(lang, "product_has_orders", { count: res.count }), true);
+        return showAdminProductDetail(env, settings, chatId, lang, id, sourceMsg);
+      }
+      await answerCb(t(lang, "product_not_found"), true);
+      return showAdminProducts(env, settings, chatId, lang, 0, sourceMsg);
+    }
+    await answerCb(t(lang, "product_deleted", { id }));
+    return showAdminProducts(env, settings, chatId, lang, 0, sourceMsg);
+  }
+
+  // ---- Orders ----
+  if (data.startsWith("adm:ords:")) {
+    await answerCb();
+    const parts = data.split(":");
+    return showAdminOrders(env, settings, chatId, lang, parts[2] || "a", parsePage(parts[3]), sourceMsg);
+  }
+
+  if (data.startsWith("adm:o:")) {
+    await answerCb();
+    const id = parsePositiveId(data.slice("adm:o:".length));
+    if (!id) return showAdminOrders(env, settings, chatId, lang, "a", 0, sourceMsg);
+    return showAdminOrderDetail(env, settings, chatId, lang, id, sourceMsg);
+  }
+
+  if (data.startsWith("adm:opay:")) {
+    const id = parsePositiveId(data.slice("adm:opay:".length));
+    if (!id) {
+      await answerCb();
+      return;
+    }
+    const res = await approveOrder(env, id);
+    if (!res.ok) {
+      await answerCb(t(lang, "order_already_processed"), true);
+      return showAdminOrderDetail(env, settings, chatId, lang, id, sourceMsg);
+    }
+    await answerCb(t(lang, "order_approved_toast"));
+
+    // Notify buyer in buyer's language
+    const o = res.order;
+    const uLang = o.language_code === "en" ? "en" : "fa";
+    const uCur = esc(currencyLabel(settings, uLang));
+    await notifyUser(
+      env,
+      o.user_id,
+      t(uLang, "order_paid_user_notify", {
+        id: o.id,
+        product: esc(productName(o, uLang)),
+        qty: o.quantity || 1,
+        price: fmtPrice(o.total_price),
+        currency: uCur,
+      }),
+      kb([[{ text: t(uLang, "my_orders"), callback_data: "menu:orders" }]])
+    );
+
+    // Award referral commission (idempotent)
+    const comm = await awardReferralCommission(env, settings, o.id);
+    if (comm) await sendReferralCommissionNotification(env, settings, comm);
+
+    return showAdminOrderDetail(env, settings, chatId, lang, id, sourceMsg);
+  }
+
+  if (data.startsWith("adm:ocan:") || data.startsWith("adm:ocanr:") || data.startsWith("adm:ocann:")) {
+    const refundWallet = data.startsWith("adm:ocanr:");
+    const id = parsePositiveId(data.split(":")[2]);
+    if (!id) {
+      await answerCb();
+      return;
+    }
+    const res = await cancelOrder(env, id, { refundWallet });
+    if (!res.ok) {
+      await answerCb(t(lang, "order_already_processed"), true);
+      return showAdminOrderDetail(env, settings, chatId, lang, id, sourceMsg);
+    }
+    await answerCb(t(lang, "order_cancelled_toast"));
+
+    const o = res.order;
+    const uLang = o.language_code === "en" ? "en" : "fa";
+    const uCur = esc(currencyLabel(settings, uLang));
+    let uText = t(uLang, "order_cancelled_user_notify", {
+      id: o.id,
+      product: esc(productName(o, uLang)),
+      qty: o.quantity || 1,
+      price: fmtPrice(o.total_price),
+      currency: uCur,
+    });
+    if (res.refunded) {
+      uText += t(uLang, "order_cancelled_refund_note", {
+        price: fmtPrice(o.total_price),
+        balance: fmtPrice(res.balanceAfter),
+        currency: uCur,
+      });
+    }
+    await notifyUser(env, o.user_id, uText, kb([[{ text: t(uLang, "my_orders"), callback_data: "menu:orders" }]]));
+    return showAdminOrderDetail(env, settings, chatId, lang, id, sourceMsg);
+  }
+
+  // ---- Top-up Requests ----
+  if (data.startsWith("adm:tops:")) {
+    await answerCb();
+    const parts = data.split(":");
+    return showAdminTopups(env, settings, chatId, lang, parts[2] || "p", parsePage(parts[3]), sourceMsg);
+  }
+
+  if (data.startsWith("adm:t:")) {
+    await answerCb();
+    const id = parsePositiveId(data.slice("adm:t:".length));
+    if (!id) return showAdminTopups(env, settings, chatId, lang, "p", 0, sourceMsg);
+    return showAdminTopupDetail(env, settings, chatId, lang, id, sourceMsg);
+  }
+
+  if (data.startsWith("adm:tapp:") || data.startsWith("adm:trej:")) {
+    const approve = data.startsWith("adm:tapp:");
+    const id = parsePositiveId(data.split(":")[2]);
+    if (!id) {
+      await answerCb();
+      return;
+    }
+    const res = await reviewTopupRequest(env, id, from.id, approve);
+    if (!res.ok) {
+      await answerCb(t(lang, "topup_already_reviewed"), true);
+      return showAdminTopupDetail(env, settings, chatId, lang, id, sourceMsg);
+    }
+    await answerCb(t(lang, approve ? "topup_approved_toast" : "topup_rejected_toast"));
+
+    const uLang = res.userLang;
+    const uCur = esc(currencyLabel(settings, uLang));
+    const uMsg = approve
+      ? t(uLang, "topup_approved_user", {
+          id: res.request.id,
+          amount: fmtPrice(res.request.amount),
+          balance: fmtPrice(res.balanceAfter),
+          currency: uCur,
+        })
+      : t(uLang, "topup_rejected_user", {
+          id: res.request.id,
+          amount: fmtPrice(res.request.amount),
+          currency: uCur,
+          support: esc(supportHandle(settings)),
+        });
+    await notifyUser(env, res.request.user_id, uMsg, kb([[{ text: t(uLang, "wallet"), callback_data: "menu:wallet" }]]));
+
+    return showAdminTopupDetail(env, settings, chatId, lang, id, sourceMsg);
+  }
+
+  // ---- Users & Wallet ----
+  if (data.startsWith("adm:usrs:")) {
+    await answerCb();
+    return showAdminUsers(env, settings, chatId, lang, parsePage(data.slice("adm:usrs:".length)), sourceMsg);
+  }
+
+  if (data === "adm:usearch") {
+    await answerCb();
+    await setState(env, from.id, "user_search", 0, {});
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "search_user_prompt"),
+      kb([[{ text: t(lang, "cancel"), callback_data: "adm:cancel" }]])
+    );
+  }
+
+  if (data.startsWith("adm:u:")) {
+    await answerCb();
+    const uid = parsePositiveId(data.slice("adm:u:".length));
+    if (!uid) return showAdminUsers(env, settings, chatId, lang, 0, sourceMsg);
+    return showAdminUserDetail(env, settings, chatId, lang, uid, sourceMsg);
+  }
+
+  if (data.startsWith("adm:uadd:") || data.startsWith("adm:usub:")) {
+    await answerCb();
+    const isCredit = data.startsWith("adm:uadd:");
+    const uid = parsePositiveId(data.split(":")[2]);
+    const u = uid ? await getUser(env, uid) : null;
+    if (!u) return showAdminUsers(env, settings, chatId, lang, 0, sourceMsg);
+    await setState(env, from.id, "wallet_adjust", 0, { targetId: u.id, dir: isCredit ? "credit" : "debit" });
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, isCredit ? "wallet_adjust_prompt_credit" : "wallet_adjust_prompt_debit", {
+        id: u.id,
+        balance: fmtPrice(u.wallet_balance || 0),
+        currency: esc(currencyLabel(settings, lang)),
+      }),
+      kb([[{ text: t(lang, "cancel"), callback_data: "adm:cancel" }]])
+    );
+  }
+
+  if (data.startsWith("adm:utx:")) {
+    await answerCb();
+    const parts = data.split(":");
+    const uid = parsePositiveId(parts[2]);
+    if (!uid) return showAdminUsers(env, settings, chatId, lang, 0, sourceMsg);
+    return showAdminUserTransactions(env, settings, chatId, lang, uid, parsePage(parts[3]), sourceMsg);
+  }
+
+  if (data.startsWith("adm:uban:")) {
+    const uid = parsePositiveId(data.slice("adm:uban:".length));
+    if (!uid) {
+      await answerCb();
+      return;
+    }
+    if (isAdmin(uid, env)) {
+      await answerCb(t(lang, "cannot_ban_admin"), true);
+      return;
+    }
+    await toggleUserBan(env, uid);
+    await answerCb();
+    return showAdminUserDetail(env, settings, chatId, lang, uid, sourceMsg);
+  }
+
+  // ---- Dynamic Settings ----
+  if (data === "adm:set") {
+    await answerCb();
+    return showSettingsHub(env, chatId, lang, sourceMsg);
+  }
+
+  if (data.startsWith("adm:setg:")) {
+    await answerCb();
+    return showSettingsGroup(env, settings, chatId, lang, data.slice("adm:setg:".length), sourceMsg);
+  }
+
+  if (data.startsWith("adm:sett:")) {
+    const code = data.slice("adm:sett:".length);
+    const def = SETTING_BY_CODE[code];
+    if (!def || def.type !== "bool") {
+      await answerCb();
+      return showSettingsHub(env, chatId, lang, sourceMsg);
+    }
+    const next = settings[def.key] === "1" ? "0" : "1";
+    await setSetting(env, def.key, next);
+    settings[def.key] = next;
+    await answerCb(`${settingLabel(def, lang)}: ${next === "1" ? "ON" : "OFF"}`);
+    return showSettingsGroup(env, settings, chatId, lang, def.group, sourceMsg);
+  }
+
+  if (data.startsWith("adm:sete:")) {
+    await answerCb();
+    const code = data.slice("adm:sete:".length);
+    const def = SETTING_BY_CODE[code];
+    if (!def) return showSettingsHub(env, chatId, lang, sourceMsg);
+    await setState(env, from.id, "edit_setting", 0, { code });
+    const current = settings[def.key] ? truncate(settings[def.key], 300) : t(lang, "setting_default_tag");
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "setting_edit_prompt", {
+        label: esc(settingLabel(def, lang)),
+        current: esc(current),
+        hint: esc(settingHint(def, lang)),
+      }),
+      kb([
+        [{ text: t(lang, "reset_default"), callback_data: `adm:setr:${code}` }],
+        [{ text: t(lang, "cancel"), callback_data: "adm:cancel" }],
+      ])
+    );
+  }
+
+  if (data.startsWith("adm:setr:")) {
+    const code = data.slice("adm:setr:".length);
+    const def = SETTING_BY_CODE[code];
+    if (!def) {
+      await answerCb();
+      return showSettingsHub(env, chatId, lang, sourceMsg);
+    }
+    const defVal = def.defaultVal(env);
+    await setSetting(env, def.key, defVal);
+    settings[def.key] = defVal;
+    await clearState(env, from.id);
+    await answerCb(t(lang, "setting_reset_done", { label: settingLabel(def, lang) }));
+    return showSettingsGroup(env, settings, chatId, lang, def.group, sourceMsg);
+  }
+
+  // ---- Broadcast ----
+  if (data === "adm:bc") {
+    await answerCb();
+    await setState(env, from.id, "broadcast_compose", 0, {});
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "broadcast_prompt"),
+      kb([[{ text: t(lang, "cancel"), callback_data: "adm:cancel" }]])
+    );
+  }
+
+  if (data === "adm:bcsend" || data === "adm:bcnext") {
+    await answerCb();
+    return runBroadcastBatch(env, settings, chatId, from.id, lang, sourceMsg);
+  }
+
+  await answerCb();
+  return showAdminPanel(env, settings, chatId, lang, sourceMsg);
+}
+
+// ---------------- Admin Multi-step Message Handler ----------------
+
+export async function handleAdminStateMessage(env, settings, msg, lang) {
+  const from = msg.from;
+  const chatId = msg.chat.id;
+  const stateRow = await getState(env, from.id);
+  if (!stateRow) return false;
+
+  const adminStates = new Set([
+    "add_product",
+    "edit_product",
+    "edit_setting",
+    "user_search",
+    "wallet_adjust",
+    "broadcast_compose",
+    "broadcast_ready",
+  ]);
+  if (!adminStates.has(stateRow.state)) return false;
+
+  const text = (msg.text || "").trim();
+  const photoFileId = extractPhotoFileId(msg);
+
+  if (parseCommand(text)?.cmd === "/cancel") {
+    await clearState(env, from.id);
+    const counters = await getAdminCounters(env);
+    await sendMessage(env, chatId, t(lang, "cancelled"), adminMenuKeyboard(lang, counters));
+    return true;
+  }
+
+  // ---- Add Product Wizard ----
+  if (stateRow.state === "add_product") {
+    const step = stateRow.step;
+    const data = stateRow.data || {};
+    const current = ADD_STEPS[step];
+    if (!current) {
+      await clearState(env, from.id);
+      return true;
+    }
+
+    if (current.key === "name_fa") {
+      if (!text) {
+        await sendMessage(env, chatId, t(lang, "invalid_empty"));
+        return true;
+      }
+      data.name_fa = truncate(text, 200);
+    } else if (current.key === "name_en") {
+      if (!text) {
+        await sendMessage(env, chatId, t(lang, "invalid_empty"));
+        return true;
+      }
+      data.name_en = text === "-" ? data.name_fa : truncate(text, 200);
+    } else if (current.key === "description_fa" || current.key === "description_en") {
+      data[current.key] = text === "-" ? "" : truncate(text, 2000);
+    } else if (current.key === "price") {
+      const price = parseStrictInt(text, { min: 0, max: 1_000_000_000_000 });
+      if (price === null) {
+        await sendMessage(env, chatId, t(lang, "invalid_number"));
+        return true;
+      }
+      data.price = price;
+    } else if (current.key === "stock") {
+      const stock = parseStrictInt(text, { min: 0, max: 1_000_000_000 });
+      if (stock === null) {
+        await sendMessage(env, chatId, t(lang, "invalid_number"));
+        return true;
+      }
+      data.stock = stock;
+    } else if (current.key === "image_url") {
+      if (photoFileId) {
+        data.image_url = photoFileId;
+      } else if (text === "-") {
+        data.image_url = "";
+      } else if (isValidImageRef(text)) {
+        data.image_url = text;
+      } else {
+        await sendMessage(env, chatId, t(lang, "invalid_image"));
+        return true;
+      }
+    }
+
+    const next = step + 1;
+    if (next >= ADD_STEPS.length) {
+      const newId = await createProduct(env, data);
+      await clearState(env, from.id);
+      const displayName = lang === "en" ? data.name_en || data.name_fa : data.name_fa;
+      await sendMessage(
+        env,
+        chatId,
+        t(lang, "product_added", {
+          id: newId,
+          product: esc(displayName),
+          price: fmtPrice(data.price),
+          stock: fmtPrice(data.stock),
+          currency: esc(currencyLabel(settings, lang)),
+        }),
+        kb([
+          [{ text: t(lang, "admin_products"), callback_data: `adm:p:${newId}` }],
+          [{ text: t(lang, "admin_panel"), callback_data: "menu:admin" }],
+        ])
+      );
+      return true;
+    }
+
+    await setState(env, from.id, "add_product", next, data);
+    await sendMessage(
+      env,
+      chatId,
+      t(lang, ADD_STEPS[next].promptKey, { currency: esc(currencyLabel(settings, lang)) }),
+      kb([[{ text: t(lang, "cancel"), callback_data: "adm:cancel" }]])
+    );
+    return true;
+  }
+
+  // ---- Edit Product Single Field ----
+  if (stateRow.state === "edit_product") {
+    const { productId, fieldCode } = stateRow.data || {};
+    const spec = PRODUCT_FIELD_MAP[fieldCode];
+    if (!productId || !spec) {
+      await clearState(env, from.id);
+      return true;
+    }
+
+    let newVal;
+    if (spec.kind === "num") {
+      const n = parseStrictInt(text, { min: 0, max: 1_000_000_000_000 });
+      if (n === null) {
+        await sendMessage(env, chatId, t(lang, "invalid_number"));
+        return true;
+      }
+      newVal = n;
+    } else if (spec.kind === "image") {
+      if (photoFileId) newVal = photoFileId;
+      else if (text === "-") newVal = "";
+      else if (isValidImageRef(text)) newVal = text;
+      else {
+        await sendMessage(env, chatId, t(lang, "invalid_image"));
+        return true;
+      }
+    } else if (spec.kind === "required") {
+      if (!text) {
+        await sendMessage(env, chatId, t(lang, "invalid_empty"));
+        return true;
+      }
+      newVal = truncate(text, 200);
+    } else {
+      newVal = text === "-" ? "" : truncate(text, 2000);
+    }
+
+    await updateProductField(env, productId, spec.col, newVal);
+    await clearState(env, from.id);
+    await sendMessage(env, chatId, t(lang, "product_updated", { id: productId }));
+    await showAdminProductDetail(env, settings, chatId, lang, productId, null);
+    return true;
+  }
+
+  // ---- Edit Setting ----
+  if (stateRow.state === "edit_setting") {
+    const code = stateRow.data?.code;
+    const def = SETTING_BY_CODE[code];
+    if (!def) {
+      await clearState(env, from.id);
+      return true;
+    }
+    const check = validateSettingInput(def, text);
+    if (!check.ok) {
+      await sendMessage(env, chatId, t(lang, "setting_invalid", { hint: esc(settingHint(def, lang)) }));
+      return true;
+    }
+    await setSetting(env, def.key, check.value);
+    settings[def.key] = check.value;
+    await clearState(env, from.id);
+    await sendMessage(env, chatId, t(lang, "setting_saved", { label: esc(settingLabel(def, lang)) }));
+    await showSettingsGroup(env, settings, chatId, lang, def.group, null);
+    return true;
+  }
+
+  // ---- User Search ----
+  if (stateRow.state === "user_search") {
+    if (!text) {
+      await sendMessage(env, chatId, t(lang, "invalid_empty"));
+      return true;
+    }
+    await clearState(env, from.id);
+    const hits = await searchUsers(env, text, 10);
+    if (!hits.length) {
+      await sendMessage(
+        env,
+        chatId,
+        t(lang, "search_user_empty"),
+        kb([
+          [{ text: t(lang, "btn_search_user"), callback_data: "adm:usearch" }],
+          [{ text: t(lang, "back"), callback_data: "adm:usrs:0" }],
+        ])
+      );
+      return true;
+    }
+    const rows = hits.map((u) => [
+      {
+        text: `${u.is_banned ? "🚫" : "👤"} ${truncate(u.first_name || u.username || String(u.id), 20)} (${u.id}) — 💳 ${fmtPrice(u.wallet_balance || 0)}`,
+        callback_data: `adm:u:${u.id}`,
+      },
+    ]);
+    rows.push([{ text: t(lang, "back"), callback_data: "adm:usrs:0" }]);
+    await sendMessage(env, chatId, t(lang, "search_user_results"), kb(rows));
+    return true;
+  }
+
+  // ---- Admin Wallet Credit/Debit ----
+  if (stateRow.state === "wallet_adjust") {
+    const { targetId, dir } = stateRow.data || {};
+    const lines = text.split("\n");
+    const amt = parseStrictInt(lines[0], { min: 1, max: 1_000_000_000_000 });
+    const note = lines.slice(1).join(" ").trim();
+    if (amt === null) {
+      await sendMessage(env, chatId, t(lang, "invalid_number"));
+      return true;
+    }
+
+    const isCredit = dir === "credit";
+    const res = await adjustWallet(env, targetId, isCredit ? amt : -amt, {
+      type: isCredit ? "admin_credit" : "admin_debit",
+      refId: from.id,
+      note: note || "—",
+    });
+
+    if (!res.ok) {
+      const target = await getUser(env, targetId);
+      await sendMessage(
+        env,
+        chatId,
+        t(lang, "wallet_debit_exceeds", {
+          balance: fmtPrice(target?.wallet_balance || 0),
+          currency: esc(currencyLabel(settings, lang)),
+        })
+      );
+      return true;
+    }
+
+    await clearState(env, from.id);
+    const cur = esc(currencyLabel(settings, lang));
+    await sendMessage(
+      env,
+      chatId,
+      t(lang, "wallet_adjust_done", { id: targetId, balance: fmtPrice(res.balanceAfter), currency: cur })
+    );
+
+    // Notify target user in their own language
+    const uCur = esc(currencyLabel(settings, res.lang));
+    await notifyUser(
+      env,
+      targetId,
+      t(res.lang, isCredit ? "wallet_adjusted_credit_user" : "wallet_adjusted_debit_user", {
+        amount: fmtPrice(amt),
+        note: esc(note || "—"),
+        balance: fmtPrice(res.balanceAfter),
+        currency: uCur,
+      }),
+      kb([[{ text: t(res.lang, "wallet"), callback_data: "menu:wallet" }]])
+    );
+
+    await showAdminUserDetail(env, settings, chatId, lang, targetId, null);
+    return true;
+  }
+
+  // ---- Broadcast Compose ----
+  if (stateRow.state === "broadcast_compose") {
+    const bodyText = (photoFileId ? msg.caption || "" : text).trim();
+    if (!photoFileId && !bodyText) {
+      await sendMessage(env, chatId, t(lang, "invalid_empty"));
+      return true;
+    }
+    const maxLen = photoFileId ? 950 : 3800;
+    const clipped = truncate(bodyText, maxLen);
+    const total = await countBroadcastTargets(env, from.id);
+
+    await setState(env, from.id, "broadcast_ready", 0, {
+      text: clipped,
+      photoFileId: photoFileId || "",
+      afterId: 0,
+      ok: 0,
+      fail: 0,
+      blocked: 0,
+    });
+
+    const preview = `${photoFileId ? "🖼 [Photo]\n" : ""}${esc(truncate(clipped, 600))}`;
+    await sendMessage(
+      env,
+      chatId,
+      t(lang, "broadcast_preview", { total, batch: BROADCAST_BATCH_SIZE, preview }),
+      kb([
+        [{ text: t(lang, "broadcast_send_btn"), callback_data: "adm:bcsend" }],
+        [{ text: t(lang, "cancel"), callback_data: "adm:cancel" }],
+      ])
+    );
+    return true;
+  }
+
+  return false;
+}

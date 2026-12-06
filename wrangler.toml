@@ -6,20 +6,22 @@ main = "src/index.js"
 compatibility_date = "2024-11-01"
 workers_dev = true
 
-# --- Cloudflare D1 Database (your database) ---
-# Database ID you provided:
-# a64a906d-5911-4829-a0ee-ed772ca002f6
+# --- Cloudflare D1 Database ---
 [[d1_databases]]
 binding = "DB"
 database_name = "telegram-shop-bot"
 database_id = "a64a906d-5911-4829-a0ee-ed772ca002f6"
 
-# --- Non-secret variables (safe to commit) ---
-# Secrets like BOT_TOKEN must be set in Cloudflare Dashboard:
-# Workers & Pages > telegram-shop-bot > Settings > Variables and Secrets
-# OR locally in .dev.vars (never commit .dev.vars)
+# --- Required Secrets (set in Cloudflare Dashboard or `wrangler secret put`) ---
+#   BOT_TOKEN       — token from @BotFather
+#   WEBHOOK_SECRET  — random string [A-Za-z0-9_-]{1,256} (REQUIRED: /webhook is fail-closed)
+#   ADMIN_ID        — your numeric Telegram user ID (or comma-separated ADMIN_IDS)
+# For local dev, place secrets in .dev.vars (git-ignored, never commit).
+#
+# All shop texts, names, payment card, referral bonuses, and toggles are editable
+# directly inside the bot's Admin Panel and stored in D1 (`settings` table).
 [vars]
 SHOP_NAME_FA = "فروشگاه من 🛍️"
 SHOP_NAME_EN = "My Shop 🛍️"
 # SUPPORT_USERNAME = "your_support_username_without_@"
-# ADMIN_ID is also a secret/variable — set it in Dashboard, not here if you prefer privacy.
+# BOT_USERNAME = "your_bot_username_without_@"  # optional: auto-detected via getMe

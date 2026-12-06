@@ -5,129 +5,730 @@ export const texts = {
     choose_lang: "🌐 لطفاً زبان خود را انتخاب کنید:",
     welcome_new: "👋 سلام {name} عزیز!\nبه {shop} خوش آمدید 🎉\n\nاز منوی زیر می‌تونید خریدتون رو شروع کنید.",
     welcome_back: "👋 خوش برگشتی {name} عزیز!\nبه {shop} خوش آمدید 🎉",
-    main_menu: "🏠 منوی اصلی",
+    footer_hint: "برای تغییر زبان /lang رو بفرستید 🌐",
+    maintenance_banner: "⚠️ <i>توجه: حالت تعمیر فروشگاه فعال است (فقط ادمین‌ها دسترسی دارند).</i>",
+    maintenance_notice: "🛠 <b>فروشگاه موقتاً در حال به‌روزرسانی است</b>\n\nلطفاً کمی بعد دوباره سر بزنید. ممنون از صبوری شما 🙏",
+    banned_notice: "⛔️ حساب کاربری شما توسط مدیریت مسدود شده است.",
+
+    // Main menu buttons
     shop: "🛍️ فروشگاه",
+    profile: "👤 پروفایل من",
+    wallet: "💳 کیف پول",
+    referral_btn: "🤝 زیرمجموعه‌گیری",
     my_orders: "📦 سفارش‌های من",
     about: "ℹ️ درباره ما",
     support: "💬 پشتیبانی",
     help: "❓ راهنما",
     admin_panel: "🛠 پنل ادمین",
     back: "⬅️ بازگشت",
-    close: "✖️ بستن",
-    shop_title: "🛍️ محصولات فروشگاه\nانتخاب کنید:",
+    main_menu_btn: "🏠 منوی اصلی",
+    cancel: "✖️ انصراف",
+    yes_confirm: "✅ بله، مطمئنم",
+    reset_default: "↩️ بازنشانی به پیش‌فرض",
+
+    // Shop & Products
+    shop_title: "🛍️ <b>محصولات فروشگاه</b>\nیک محصول انتخاب کنید:",
     no_products: "فعلاً محصولی موجود نیست. بعداً دوباره سر بزنید!",
-    product_price: "💰 قیمت: {price} تومان",
+    product_price: "💰 قیمت: <b>{price} {currency}</b>",
     product_stock: "📦 موجودی: {stock}",
     out_of_stock: "❌ ناموجود",
-    order_now: "🛒 ثبت سفارش",
-    confirm_order: "✅ تأیید سفارش",
-    cancel: "✖️ انصراف",
-    order_created: "✅ سفارش شما ثبت شد!\n\n🧾 شماره سفارش: #{id}\n📦 محصول: {product}\n💰 مبلغ: {price} تومان\n\nادمین به‌زودی برای ادامه روند پرداخت و ارسال با شما در تماس می‌گیره. ممنون از خریدتون 🙏",
-    order_failed: "❌ خطا در ثبت سفارش. لطفاً دوباره تلاش کنید.",
+    order_now: "🛒 خرید / ثبت سفارش",
     product_not_found: "❌ این محصول پیدا نشد یا غیرفعال شده.",
+    confirm_order_title: "🧾 <b>تأیید و انتخاب روش پرداخت</b>",
+    order_qty_line: "🔢 تعداد: <b>{qty}</b>",
+    order_unit_price: "💵 قیمت واحد: {price} {currency}",
+    order_total_line: "💰 مبلغ کل: <b>{total} {currency}</b>",
+    wallet_balance_line: "💳 موجودی کیف پول شما: <b>{balance} {currency}</b>",
+    pay_with_wallet: "💳 پرداخت آنی از کیف پول",
+    pay_manual: "🧾 ثبت سفارش (هماهنگی با ادمین)",
+    no_payment_methods: "⚠️ در حال حاضر هیچ روش پرداختی فعال نیست. لطفاً با پشتیبانی تماس بگیرید.",
+    insufficient_balance_toast: "موجودی کافی نیست! ({missing} {currency} کم دارید)",
+    insufficient_balance_msg: "❌ <b>موجودی کیف پول کافی نیست!</b>\n\n💰 مبلغ سفارش: {total} {currency}\n💳 موجودی فعلی: {balance} {currency}\n📉 کسری: <b>{missing} {currency}</b>\n\nمی‌تونید کیف پولتون رو شارژ کنید یا به روش دستی سفارش بدید.",
+    duplicate_order_toast: "این سفارش قبلاً ثبت شده است.",
+    out_of_stock_toast: "موجودی محصول کافی نیست!",
+    order_created_manual: "✅ <b>سفارش شما ثبت شد!</b>\n\n🧾 شماره سفارش: <b>#{id}</b>\n📦 محصول: {product}\n🔢 تعداد: {qty}\n💰 مبلغ کل: <b>{price} {currency}</b>\n💳 روش پرداخت: دستی\n\nادمین به‌زودی برای تکمیل پرداخت و ارسال با شما در تماس می‌گیره. ممنون از خریدتون 🙏",
+    order_created_wallet: "✅ <b>پرداخت با موفقیت انجام شد و سفارش ثبت گردید!</b>\n\n🧾 شماره سفارش: <b>#{id}</b>\n📦 محصول: {product}\n🔢 تعداد: {qty}\n💰 مبلغ پرداخت‌شده: <b>{price} {currency}</b>\n💳 موجودی باقی‌مانده: <b>{balance} {currency}</b>\n\nممنون از خریدتون 🙏",
+    order_failed: "❌ خطا در ثبت سفارش. لطفاً دوباره تلاش کنید.",
+
+    // Orders
     no_orders: "📭 هنوز سفارشی ثبت نکردید.\nاز منوی فروشگاه می‌تونید اولین سفارشتون رو ثبت کنید.",
-    my_orders_title: "📦 سفارش‌های اخیر شما:",
+    my_orders_title: "📦 <b>سفارش‌های شما:</b>",
     status_pending: "⏳ در انتظار بررسی",
     status_paid: "✅ پرداخت شده",
     status_cancelled: "❌ لغو شده",
-    about_text: "ℹ️ <b>درباره ما</b>\n\n{shop}\n\nاینجا توضیحات فروشگاه شما نوشته می‌شه. برای تغییرش، متن‌ها رو در فایل <code>src/i18n.js</code> ویرایش کنید.\n\n📞 پشتیبانی: {support}",
-    help_text: "❓ <b>راهنما</b>\n\n• /start — شروع و نمایش منوی اصلی\n• /lang — تغییر زبان\n• /id — نمایش آیدی عددی شما\n• /help — همین راهنما\n\nبرای خرید، از منوی اصلی وارد «فروشگاه» بشید و روی محصول موردنظرتون بزنید.",
-    support_text: "💬 <b>پشتیبانی</b>\n\nبرای ارتباط با پشتیبانی روی دکمه زیر بزنید، یا به ادمین پیام بدید:\n{support}",
+    pay_method_wallet: "کیف پول",
+    pay_method_manual: "دستی",
+    order_paid_user_notify: "✅ <b>پرداخت سفارش #{id} تأیید شد!</b>\n\n📦 محصول: {product} (×{qty})\n💰 مبلغ: {price} {currency}\n\nممنون از خرید شما 🙏",
+    order_cancelled_user_notify: "❌ <b>سفارش #{id} لغو شد.</b>\n\n📦 محصول: {product} (×{qty})\n💰 مبلغ: {price} {currency}",
+    order_cancelled_refund_note: "\n\n💳 مبلغ <b>{price} {currency}</b> به کیف پول شما برگشت داده شد.\nموجودی جدید: <b>{balance} {currency}</b>",
+
+    // Profile & Referrals
+    profile_body:
+      "👤 <b>پروفایل کاربری شما</b>\n\n" +
+      "🏷 نام: <b>{name}</b>\n" +
+      "🆔 آیدی عددی: <code>{id}</code>\n" +
+      "🔖 یوزرنیم: {username}\n" +
+      "📅 تاریخ عضویت: {joined}\n" +
+      "🙋‍♂️ معرف شما: {referrer}\n" +
+      "━━━━━━━━━━━━━━\n" +
+      "💳 موجودی کیف پول: <b>{balance} {currency}</b>\n" +
+      "📦 تعداد سفارش‌ها: <b>{orders_count}</b> (مجموع پرداختی: {spent} {currency})\n" +
+      "👥 زیرمجموعه‌ها: <b>{ref_count}</b> نفر\n" +
+      "🎁 درآمد از دعوت: <b>{ref_earned} {currency}</b>",
+    no_referrer: "ندارد",
+    no_username: "ثبت نشده",
+    referral_disabled: "⚠️ سیستم زیرمجموعه‌گیری در حال حاضر غیرفعال است.",
+    referral_page:
+      "🤝 <b>زیرمجموعه‌گیری و کسب درآمد</b>\n\n" +
+      "{custom_text}" +
+      "🎁 پاداش عضویت هر زیرمجموعه: <b>{bonus} {currency}</b>\n" +
+      "💸 پورسانت از هر خرید زیرمجموعه: <b>{percent}%</b>\n\n" +
+      "📊 <b>آمار دعوت‌های شما:</b>\n" +
+      "👥 تعداد زیرمجموعه‌ها: <b>{count}</b> نفر\n" +
+      "💰 کل درآمد از دعوت: <b>{earned} {currency}</b>\n\n" +
+      "🔗 <b>لینک دعوت اختصاصی شما</b> (برای کپی لمس کنید):\n" +
+      "<code>{link}</code>",
+    referral_default_intro: "دوستانتان را با لینک اختصاصی زیر به {shop} دعوت کنید و به محض عضویت و خرید آن‌ها، پاداش مستقیم به کیف پولتان واریز می‌شود!\n\n",
+    referral_bot_username_missing: "⚠️ یوزرنیم ربات هنوز تنظیم نشده است. ادمین می‌تواند آن را از پنل تنظیمات وارد کند.",
+    referral_share_btn: "📤 اشتراک‌گذاری لینک دعوت",
+    referral_share_text: "سلام! از طریق لینک من وارد {shop} شو 🛍️",
+    referral_list_btn: "👥 لیست زیرمجموعه‌ها ({count})",
+    referral_list_title: "👥 <b>زیرمجموعه‌های شما</b> ({count} نفر):",
+    referral_list_empty: "📭 هنوز کسی با لینک دعوت شما عضو نشده.\nلینک اختصاصی‌تون رو برای دوستانتون بفرستید!",
+    referral_joined_notify: "🎉 <b>زیرمجموعه جدید!</b>\n\nکاربر {name} با لینک دعوت شما عضو ربات شد.",
+    referral_joined_bonus_line: "\n🎁 پاداش عضویت: <b>+{bonus} {currency}</b> به کیف پول شما واریز شد!\n💳 موجودی جدید: <b>{balance} {currency}</b>",
+    referral_commission_notify: "💸 <b>پورسانت خرید زیرمجموعه!</b>\n\nیکی از زیرمجموعه‌های شما سفارش #{order_id} را پرداخت کرد.\n🎁 پورسانت شما ({percent}%): <b>+{amount} {currency}</b>\n💳 موجودی جدید: <b>{balance} {currency}</b>",
+
+    // Wallet & Top-up
+    wallet_disabled: "⚠️ سیستم کیف پول در حال حاضر غیرفعال است.",
+    wallet_page:
+      "💳 <b>کیف پول شما</b>\n\n" +
+      "💰 موجودی فعلی: <b>{balance} {currency}</b>\n" +
+      "⏳ درخواست‌های شارژ در انتظار: <b>{pending}</b>\n\n" +
+      "از موجودی کیف پول می‌توانید برای خرید آنی از فروشگاه استفاده کنید.",
+    wallet_topup_btn: "➕ شارژ کیف پول",
+    wallet_tx_btn: "📜 تاریخچه تراکنش‌ها",
+    wallet_reqs_btn: "🧾 درخواست‌های شارژ من",
+    wallet_choose_amount: "➕ <b>شارژ کیف پول</b>\n\nیک مبلغ انتخاب کنید یا «مبلغ دلخواه» را بزنید:\n(حداقل مبلغ شارژ: <b>{min} {currency}</b>)",
+    wallet_custom_amount_btn: "✏️ مبلغ دلخواه",
+    wallet_enter_amount: "✏️ مبلغ موردنظر برای شارژ را به عدد وارد کنید ({currency}):\n(حداقل: {min} {currency} — برای لغو /cancel)",
+    wallet_invalid_amount: "❌ مبلغ نامعتبر است. لطفاً فقط عدد و حداقل <b>{min} {currency}</b> وارد کنید:",
+    wallet_payment_details:
+      "💳 <b>اطلاعات واریز برای شارژ {amount} {currency}</b>\n\n" +
+      "{card_block}" +
+      "{instructions}\n\n" +
+      "📸 پس از واریز، <b>عکس فیش واریزی</b> یا <b>کد پیگیری</b> را همین‌جا ارسال کنید.\n" +
+      "برای لغو /cancel را بفرستید.",
+    wallet_card_line: "🏦 شماره کارت / حساب:\n<code>{card}</code>",
+    wallet_holder_line: "\n👤 به نام: <b>{holder}</b>",
+    wallet_no_card_notice: "ℹ️ اطلاعات کارت هنوز تنظیم نشده؛ لطفاً قبل از واریز با پشتیبانی ({support}) هماهنگ کنید.",
+    wallet_default_instructions: "مبلغ دقیق را واریز کرده و تصویر رسید یا شماره پیگیری را ارسال نمایید تا ادمین حساب شما را شارژ کند.",
+    wallet_receipt_required: "❌ لطفاً عکس فیش واریزی یا متن کد پیگیری را ارسال کنید (یا /cancel بزنید).",
+    wallet_topup_submitted: "✅ <b>درخواست شارژ #{id} ثبت شد!</b>\n\n💰 مبلغ: <b>{amount} {currency}</b>\n⏳ وضعیت: در انتظار تأیید ادمین\n\nبه محض بررسی به شما اطلاع داده می‌شود.",
+    wallet_tx_title: "📜 <b>تاریخچه تراکنش‌های کیف پول:</b>",
+    wallet_tx_empty: "📭 هنوز تراکنشی در کیف پول شما ثبت نشده است.",
+    wallet_reqs_title: "🧾 <b>درخواست‌های شارژ اخیر شما:</b>",
+    wallet_reqs_empty: "📭 هنوز درخواست شارژی ثبت نکرده‌اید.",
+    topup_status_pending: "⏳ در انتظار بررسی",
+    topup_status_approved: "✅ تأیید شده",
+    topup_status_rejected: "❌ رد شده",
+    tx_topup: "➕ شارژ کیف پول",
+    tx_order_payment: "🛒 خرید سفارش",
+    tx_order_refund: "↩️ بازگشت وجه سفارش",
+    tx_referral_bonus: "🎁 پاداش عضویت زیرمجموعه",
+    tx_referral_commission: "💸 پورسانت خرید زیرمجموعه",
+    tx_admin_credit: "➕ افزایش توسط ادمین",
+    tx_admin_debit: "➖ کسر توسط ادمین",
+    topup_approved_user: "✅ <b>درخواست شارژ #{id} تأیید شد!</b>\n\n💰 مبلغ: <b>+{amount} {currency}</b>\n💳 موجودی جدید کیف پول: <b>{balance} {currency}</b>",
+    topup_rejected_user: "❌ <b>درخواست شارژ #{id} رد شد.</b>\n\n💰 مبلغ: {amount} {currency}\nدر صورت نیاز با پشتیبانی ({support}) تماس بگیرید.",
+    wallet_adjusted_credit_user: "💳 <b>کیف پول شما شارژ شد!</b>\n\n➕ مبلغ: <b>+{amount} {currency}</b>\n📝 توضیح: {note}\n💰 موجودی جدید: <b>{balance} {currency}</b>",
+    wallet_adjusted_debit_user: "💳 <b>کسر از کیف پول</b>\n\n➖ مبلغ: <b>-{amount} {currency}</b>\n📝 توضیح: {note}\n💰 موجودی جدید: <b>{balance} {currency}</b>",
+
+    // Info pages & commands
+    about_text: "ℹ️ <b>درباره ما</b>\n\n{shop}\n\nاینجا توضیحات فروشگاه شما نمایش داده می‌شود. ادمین می‌تواند این متن را از <b>پنل ادمین ← تنظیمات</b> تغییر دهد.\n\n📞 پشتیبانی: {support}",
+    help_text: "❓ <b>راهنما</b>\n\n• /start — شروع و نمایش منوی اصلی\n• /profile — پروفایل و لینک دعوت\n• /wallet — کیف پول و شارژ\n• /lang — تغییر زبان\n• /id — نمایش آیدی عددی شما\n• /cancel — لغو عملیات جاری\n• /help — همین راهنما\n\nبرای خرید، از منوی اصلی وارد «فروشگاه» شوید و محصول موردنظرتان را انتخاب کنید.",
+    support_text: "💬 <b>پشتیبانی</b>\n\nبرای ارتباط با پشتیبانی روی دکمه زیر بزنید یا پیام دهید:\n{support}",
     contact_admin: "💬 پیام به پشتیبانی",
     lang_changed: "✅ زبان شما فارسی شد.",
-    your_id: "🆔 آیدی عددی شما: <code>{id}</code>\n\nاگه ادمین ربات هستید، همین آیدی رو توی متغیر ADMIN_ID در Cloudflare بذارید.",
-    admin_only: "⛔️ شما دسترسی ادمین ندارید.",
-    admin_title: "🛠 <b>پنل ادمین</b>\n\nیک گزینه انتخاب کنید:",
-    admin_stats: "📊 آمار",
-    admin_add_product: "➕ افزودن محصول",
-    admin_products: "🛍️ محصولات (مدیریت)",
-    admin_orders: "📦 سفارش‌های اخیر",
-    admin_broadcast: "📢 ارسال همگانی",
-    admin_cancel_state: "✖️ لغو عملیات جاری",
-    stats_text: "📊 <b>آمار ربات</b>\n\n👥 کاربران: {users}\n🛍️ محصولات فعال: {products}\n📦 کل سفارش‌ها: {orders}\n💰 فروش (سفارش‌ها): {revenue} تومان",
-    add_product_started: "➕ افزودن محصول جدید شروع شد.\nبرای لغو /cancel رو بفرستید.\n\n👉 نام محصول (فارسی):",
-    step_name_en: "👉 نام محصول (انگلیسی):",
-    step_desc_fa: "👉 توضیحات محصول (فارسی):\n(اگه توضیحی ندارید «-» بفرستید)",
-    step_desc_en: "👉 توضیحات محصول (انگلیسی):\n(اگه توضیحی ندارید «-» بفرستید)",
-    step_price: "👉 قیمت (تومان، فقط عدد):",
-    step_image: "👉 لینک عکس محصول (URL):\n(اگه عکس ندارید «-» بفرستید)",
-    invalid_price: "❌ قیمت باید فقط عدد باشه. دوباره بفرستید:",
-    product_added: "✅ محصول جدید اضافه شد:\n\n{product}\n💰 {price} تومان",
-    product_deactivated: "✅ محصول #{id} غیرفعال شد.",
-    no_admin_products: "محصول فعالی نیست.",
-    manage_products_title: "🛍️ مدیریت محصولات — برای غیرفعال‌کردن روی محصول بزنید:",
-    recent_orders_title: "📦 سفارش‌های اخیر:",
-    broadcast_prompt: "📢 متن پیام همگانی رو بفرستید:\n(این پیام برای همه کاربران ربات ارسال می‌شه)\nبرای لغو /cancel",
-    broadcast_done: "✅ ارسال همگانی تمام شد.\nموفق: {ok} | ناموفق/بلاک‌کرده: {fail}",
+    your_id: "🆔 آیدی عددی شما: <code>{id}</code>",
     cancelled: "✖️ عملیات جاری لغو شد.",
-    nothing_to_cancel: "عملیات جاری‌ای وجود نداره.",
-    unknown_action: "این گزینه منقضی شده. /start رو بزنید.",
-    new_order_admin: "🔔 <b>سفارش جدید!</b>\n\n🧾 شماره: #{id}\n👤 مشتری: {name} ({user_id})\n📦 محصول: {product}\n💰 مبلغ: {price} تومان",
-    footer_hint: "برای تغییر زبان /lang رو بفرستید 🌐",
+    nothing_to_cancel: "ℹ️ عملیات جاری‌ای برای لغو وجود ندارد.",
+    unknown_action: "این دکمه منقضی شده. /start را بفرستید.",
+
+    // Admin panel
+    admin_only: "⛔️ شما دسترسی ادمین ندارید.",
+    admin_title: "🛠 <b>پنل مدیریت فروشگاه</b>\n\nهمه بخش‌ها و تنظیمات ربات از اینجا قابل تغییر هستند:",
+    admin_stats: "📊 آمار کامل",
+    admin_products: "🛍️ مدیریت محصولات",
+    admin_add_product: "➕ افزودن محصول",
+    admin_orders: "📦 مدیریت سفارش‌ها ({pending})",
+    admin_topups: "💳 درخواست‌های شارژ ({pending})",
+    admin_users: "👥 کاربران و کیف پول",
+    admin_settings: "⚙️ تنظیمات فروشگاه",
+    admin_broadcast: "📢 ارسال همگانی",
+
+    // Admin stats
+    stats_text:
+      "📊 <b>آمار کامل ربات</b>\n\n" +
+      "👥 <b>کاربران:</b>\n" +
+      "• کل کاربران: <b>{users}</b> (عضویت ۷ روز اخیر: {users_7d})\n" +
+      "• بلاک‌کرده ربات: {blocked} | مسدودشده: {banned}\n\n" +
+      "🛍️ <b>محصولات:</b>\n" +
+      "• فعال: <b>{products_active}</b> / کل: {products_total}\n\n" +
+      "📦 <b>سفارش‌ها:</b>\n" +
+      "• کل: <b>{orders_total}</b>\n" +
+      "• ✅ پرداخت‌شده: <b>{orders_paid}</b> | ⏳ در انتظار: <b>{orders_pending}</b> | ❌ لغو: {orders_cancelled}\n" +
+      "• 💰 درآمد واقعی (پرداخت‌شده): <b>{revenue_paid} {currency}</b>\n" +
+      "• ⏳ مبلغ در انتظار پرداخت: {revenue_pending} {currency}\n\n" +
+      "💳 <b>کیف پول:</b>\n" +
+      "• مجموع موجودی کاربران: <b>{total_wallet} {currency}</b>\n" +
+      "• درخواست شارژ در انتظار: <b>{pending_topups}</b> ({pending_topups_sum} {currency})\n\n" +
+      "🤝 <b>زیرمجموعه‌گیری:</b>\n" +
+      "• کل دعوت‌ها: <b>{referrals_count}</b>\n" +
+      "• کل پاداش و پورسانت داده‌شده: <b>{referrals_paid} {currency}</b>",
+
+    // Admin products
+    manage_products_title: "🛍️ <b>مدیریت محصولات</b> ({total} محصول)\nبرای ویرایش، تغییر موجودی یا فعال/غیرفعال‌سازی روی محصول بزنید:",
+    no_admin_products: "📭 هنوز محصولی ثبت نشده است.",
+    admin_prod_detail:
+      "🛍️ <b>مدیریت محصول #{id}</b>\n\n" +
+      "وضعیت: <b>{status}</b>\n" +
+      "🇮🇷 نام فارسی: {name_fa}\n" +
+      "🇬🇧 نام انگلیسی: {name_en}\n" +
+      "💰 قیمت: <b>{price} {currency}</b>\n" +
+      "📦 موجودی: <b>{stock}</b>\n" +
+      "🖼 عکس: {has_image}\n\n" +
+      "📝 توضیح فارسی:\n{desc_fa}\n\n" +
+      "📝 توضیح انگلیسی:\n{desc_en}",
+    active_label: "✅ فعال",
+    inactive_label: "🚫 غیرفعال",
+    has_image_yes: "دارد ✅",
+    has_image_no: "ندارد",
+    edit_name_fa: "✏️ نام فارسی",
+    edit_name_en: "✏️ نام انگلیسی",
+    edit_desc_fa: "✏️ توضیح فارسی",
+    edit_desc_en: "✏️ توضیح انگلیسی",
+    edit_price: "💰 قیمت",
+    edit_stock: "📦 موجودی",
+    edit_image: "🖼 عکس",
+    toggle_deactivate: "🚫 غیرفعال کردن",
+    toggle_activate: "✅ فعال کردن",
+    delete_product_btn: "🗑 حذف دائمی",
+    delete_product_confirm: "⚠️ آیا از حذف دائمی محصول <b>#{id} ({name})</b> مطمئن هستید؟\n(اگر سفارشی روی این محصول ثبت شده باشد، فقط غیرفعال‌سازی مجاز است.)",
+    product_deleted: "🗑 محصول #{id} حذف شد.",
+    product_has_orders: "⚠️ این محصول {count} سفارش ثبت‌شده دارد و برای حفظ سوابق قابل حذف نیست. می‌توانید آن را غیرفعال کنید.",
+    product_updated: "✅ محصول #{id} به‌روزرسانی شد.",
+    edit_field_prompt_text: "✏️ مقدار جدید برای <b>{label}</b> را ارسال کنید:\n(برای خالی کردن «-» و برای لغو /cancel بفرستید)",
+    edit_field_prompt_required: "✏️ مقدار جدید برای <b>{label}</b> را ارسال کنید:\n(برای لغو /cancel بفرستید)",
+    edit_field_prompt_num: "🔢 عدد جدید برای <b>{label}</b> را ارسال کنید:\n(فقط عدد صحیح غیرمنفی — برای لغو /cancel)",
+    edit_field_prompt_img: "🖼 عکس جدید محصول را <b>مستقیماً آپلود کنید</b> یا لینک <code>https://...</code> بفرستید:\n(برای حذف عکس «-» و برای لغو /cancel)",
+    invalid_number: "❌ لطفاً فقط یک عدد صحیح معتبر وارد کنید:",
+    invalid_image: "❌ ورودی نامعتبر است. لطفاً عکس را مستقیم ارسال کنید، یا لینک معتبر <code>https://...</code> یا «-» بفرستید:",
+    invalid_empty: "❌ این فیلد نمی‌تواند خالی باشد. دوباره ارسال کنید:",
+
+    // Admin add product wizard
+    add_product_started: "➕ <b>افزودن محصول جدید</b> (مرحله ۱ از ۷)\nبرای لغو /cancel را بفرستید.\n\n👉 نام محصول (فارسی):",
+    step_name_en: "مرحله ۲ از ۷\n👉 نام محصول (انگلیسی):\n(برای مشابه فارسی «-» بفرستید)",
+    step_desc_fa: "مرحله ۳ از ۷\n👉 توضیحات محصول (فارسی):\n(اگه توضیحی ندارید «-» بفرستید)",
+    step_desc_en: "مرحله ۴ از ۷\n👉 توضیحات محصول (انگلیسی):\n(اگه توضیحی ندارید «-» بفرستید)",
+    step_price: "مرحله ۵ از ۷\n👉 قیمت ({currency}، فقط عدد):",
+    step_stock: "مرحله ۶ از ۷\n👉 موجودی انبار (فقط عدد، مثلاً 10 یا 9999):",
+    step_image: "مرحله ۷ از ۷\n👉 عکس محصول را <b>مستقیم آپلود کنید</b> یا لینک <code>https://...</code> بفرستید:\n(اگه عکس ندارید «-» بفرستید)",
+    product_added: "✅ <b>محصول جدید اضافه شد!</b>\n\n🆔 #{id} — <b>{product}</b>\n💰 قیمت: {price} {currency}\n📦 موجودی: {stock}",
+
+    // Admin orders
+    admin_orders_title: "📦 <b>مدیریت سفارش‌ها</b> ({filter} — {total} مورد):",
+    filter_all: "همه",
+    filter_pending: "در انتظار",
+    filter_paid: "پرداخت‌شده",
+    filter_cancelled: "لغو‌شده",
+    admin_order_detail:
+      "🧾 <b>جزئیات سفارش #{id}</b>\n\n" +
+      "📌 وضعیت: <b>{status}</b>\n" +
+      "👤 مشتری: {customer}\n" +
+      "🆔 آیدی: <code>{user_id}</code>\n" +
+      "📦 محصول: <b>{product}</b>\n" +
+      "🔢 تعداد: {qty}\n" +
+      "💰 مبلغ کل: <b>{price} {currency}</b>\n" +
+      "💳 روش پرداخت: {method}\n" +
+      "📅 تاریخ ثبت: {date}" +
+      "{refund_line}",
+    order_refunded_line: "\n↩️ مبلغ به کیف پول مشتری برگشت داده شده ✅",
+    btn_approve_order: "✅ تأیید پرداخت",
+    btn_cancel_order: "❌ لغو سفارش (بازگشت موجودی)",
+    btn_cancel_refund: "❌ لغو + بازگشت وجه به کیف پول",
+    btn_cancel_no_refund: "❌ لغو بدون بازگشت وجه",
+    order_already_processed: "⚠️ وضعیت این سفارش قبلاً تغییر کرده است.",
+    order_approved_toast: "✅ پرداخت تأیید شد",
+    order_cancelled_toast: "❌ سفارش لغو شد",
+    new_order_admin:
+      "🔔 <b>سفارش جدید #{id}!</b>\n\n" +
+      "👤 مشتری: {customer} (<code>{user_id}</code>)\n" +
+      "📦 محصول: <b>{product}</b> (×{qty})\n" +
+      "💰 مبلغ: <b>{price} {currency}</b>\n" +
+      "💳 روش: {method} | وضعیت: {status}",
+    view_order_btn: "🧾 مشاهده سفارش #{id}",
+
+    // Admin topups
+    admin_topups_title: "💳 <b>درخواست‌های شارژ کیف پول</b> ({filter} — {total} مورد):",
+    no_topups: "📭 درخواست شارژی در این بخش وجود ندارد.",
+    admin_topup_detail:
+      "💳 <b>درخواست شارژ #{id}</b>\n\n" +
+      "📌 وضعیت: <b>{status}</b>\n" +
+      "👤 کاربر: {customer} (<code>{user_id}</code>)\n" +
+      "💰 مبلغ درخواستی: <b>{amount} {currency}</b>\n" +
+      "📝 رسید / کد پیگیری: {receipt}\n" +
+      "📅 تاریخ: {date}",
+    btn_approve_topup: "✅ تأیید و شارژ کیف پول",
+    btn_reject_topup: "❌ رد درخواست",
+    topup_already_reviewed: "⚠️ این درخواست قبلاً بررسی شده است.",
+    topup_approved_toast: "✅ کیف پول شارژ شد",
+    topup_rejected_toast: "❌ درخواست رد شد",
+    new_topup_admin:
+      "🔔 <b>درخواست شارژ جدید #{id}!</b>\n\n" +
+      "👤 کاربر: {customer} (<code>{user_id}</code>)\n" +
+      "💰 مبلغ: <b>{amount} {currency}</b>\n" +
+      "📝 توضیح / کد پیگیری: {receipt}",
+
+    // Admin users
+    admin_users_title: "👥 <b>مدیریت کاربران</b> ({total} کاربر):",
+    btn_search_user: "🔍 جستجو (آیدی یا @username)",
+    search_user_prompt: "🔍 آیدی عددی یا <code>@username</code> (یا بخشی از نام) کاربر را بفرستید:\n(برای لغو /cancel)",
+    search_user_empty: "😕 کاربری با این مشخصات پیدا نشد.",
+    search_user_results: "🔍 <b>نتایج جستجو:</b>",
+    admin_user_detail:
+      "👤 <b>مدیریت کاربر</b>\n\n" +
+      "🏷 نام: {customer}\n" +
+      "🆔 آیدی: <code>{id}</code>\n" +
+      "🌐 زبان: {lang}\n" +
+      "📌 وضعیت: {status}\n" +
+      "🙋‍♂️ معرف: {referrer}\n" +
+      "📅 عضویت: {joined}\n" +
+      "👁 آخرین فعالیت: {last_seen}\n" +
+      "━━━━━━━━━━━━━━\n" +
+      "💳 موجودی کیف پول: <b>{balance} {currency}</b>\n" +
+      "📦 سفارش‌ها: {orders_count} (پرداختی: {spent} {currency})\n" +
+      "👥 زیرمجموعه‌ها: {ref_count} (درآمد: {ref_earned} {currency})",
+    user_status_ok: "✅ عادی",
+    user_status_banned: "🚫 مسدود توسط ادمین",
+    user_status_blocked: "🔇 ربات را بلاک کرده",
+    btn_credit_wallet: "➕ افزایش موجودی",
+    btn_debit_wallet: "➖ کسر موجودی",
+    btn_user_tx: "📜 تراکنش‌های کاربر",
+    btn_ban_user: "🚫 مسدود کردن",
+    btn_unban_user: "✅ رفع مسدودیت",
+    cannot_ban_admin: "⛔️ نمی‌توانید ادمین را مسدود کنید.",
+    wallet_adjust_prompt_credit: "➕ مبلغ <b>افزایش</b> موجودی برای کاربر <code>{id}</code> را بفرستید:\n(می‌توانید توضیح را در خط دوم بنویسید — برای لغو /cancel)",
+    wallet_adjust_prompt_debit: "➖ مبلغ <b>کسر</b> از موجودی کاربر <code>{id}</code> (موجودی فعلی: {balance} {currency}) را بفرستید:\n(می‌توانید توضیح را در خط دوم بنویسید — برای لغو /cancel)",
+    wallet_debit_exceeds: "❌ مبلغ کسر بیشتر از موجودی کاربر ({balance} {currency}) است.",
+    wallet_adjust_done: "✅ موجودی کاربر <code>{id}</code> به‌روزرسانی شد.\n💰 موجودی جدید: <b>{balance} {currency}</b>",
+
+    // Admin settings
+    settings_hub_title: "⚙️ <b>تنظیمات کامل فروشگاه</b>\n\nیک دسته را برای مشاهده و ویرایش انتخاب کنید:",
+    setg_gen: "🏪 عمومی (نام، واحد پول، یوزرنیم)",
+    setg_txt: "📝 متن‌ها (خوش‌آمد، درباره، راهنما)",
+    setg_pay: "💳 کیف پول و کارت بانکی",
+    setg_ref: "🤝 تنظیمات زیرمجموعه‌گیری",
+    setg_sys: "🔧 سیستم و حالت تعمیر",
+    setting_default_tag: "(پیش‌فرض)",
+    setting_edit_prompt:
+      "⚙️ <b>ویرایش تنظیم: {label}</b>\n\n" +
+      "📌 مقدار فعلی:\n<code>{current}</code>\n\n" +
+      "{hint}\n\n" +
+      "مقدار جدید را ارسال کنید (یا از دکمه‌های زیر استفاده کنید):",
+    setting_saved: "✅ تنظیم <b>{label}</b> ذخیره شد.",
+    setting_reset_done: "↩️ تنظیم <b>{label}</b> به حالت پیش‌فرض بازگشت.",
+    setting_invalid: "❌ مقدار واردشده معتبر نیست. {hint}",
+
+    // Admin broadcast
+    broadcast_prompt:
+      "📢 <b>ارسال همگانی ایمن</b>\n\n" +
+      "متن پیام (یا <b>عکس با کپشن</b>) را ارسال کنید.\n" +
+      "قبل از ارسال، پیش‌نمایش نشان داده می‌شود و کاراکترهای خاص HTML به صورت امن escape می‌شوند.\n" +
+      "برای لغو /cancel را بفرستید.",
+    broadcast_preview:
+      "👁 <b>پیش‌نمایش ارسال همگانی</b>\n" +
+      "👥 تعداد گیرندگان فعال: <b>{total}</b> نفر\n" +
+      "📦 ارسال در دسته‌های {batch} تایی (سازگار با پلن رایگان Cloudflare)\n" +
+      "━━━━━━━━━━━━━━\n" +
+      "{preview}",
+    broadcast_send_btn: "🚀 تأیید و شروع ارسال",
+    broadcast_continue_btn: "▶️ ادامه ارسال ({remaining} باقی‌مانده)",
+    broadcast_progress:
+      "📤 <b>دسته ارسال شد!</b>\n\n" +
+      "✅ موفق تا الان: <b>{ok}</b>\n" +
+      "❌ ناموفق: <b>{fail}</b> (بلاک‌کرده جدید: {blocked})\n" +
+      "⏳ باقی‌مانده: <b>{remaining}</b> نفر\n\n" +
+      "برای ارسال دسته بعدی روی دکمه زیر بزنید:",
+    broadcast_done:
+      "✅ <b>ارسال همگانی کامل شد!</b>\n\n" +
+      "✔️ موفق: <b>{ok}</b>\n" +
+      "❌ ناموفق: <b>{fail}</b> (بلاک‌کرده جدید ثبت‌شده: {blocked})",
   },
+
   en: {
     choose_lang: "🌐 Please choose your language:",
     welcome_new: "👋 Hello {name}!\nWelcome to {shop} 🎉\n\nUse the menu below to start shopping.",
     welcome_back: "👋 Welcome back {name}!\nWelcome to {shop} 🎉",
-    main_menu: "🏠 Main Menu",
+    footer_hint: "Send /lang to change language 🌐",
+    maintenance_banner: "⚠️ <i>Note: Maintenance mode is ON (only admins can access).</i>",
+    maintenance_notice: "🛠 <b>Shop is temporarily under maintenance</b>\n\nPlease check back shortly. Thank you for your patience 🙏",
+    banned_notice: "⛔️ Your account has been suspended by the administrator.",
+
+    // Main menu buttons
     shop: "🛍️ Shop",
+    profile: "👤 My Profile",
+    wallet: "💳 Wallet",
+    referral_btn: "🤝 Referrals",
     my_orders: "📦 My Orders",
     about: "ℹ️ About Us",
     support: "💬 Support",
     help: "❓ Help",
     admin_panel: "🛠 Admin Panel",
     back: "⬅️ Back",
-    close: "✖️ Close",
-    shop_title: "🛍️ Shop Products\nPlease select:",
+    main_menu_btn: "🏠 Main Menu",
+    cancel: "✖️ Cancel",
+    yes_confirm: "✅ Yes, confirm",
+    reset_default: "↩️ Reset to default",
+
+    // Shop & Products
+    shop_title: "🛍️ <b>Shop Products</b>\nPlease select a product:",
     no_products: "No products available yet. Please check back later!",
-    product_price: "💰 Price: {price} Toman",
+    product_price: "💰 Price: <b>{price} {currency}</b>",
     product_stock: "📦 Stock: {stock}",
     out_of_stock: "❌ Out of stock",
-    order_now: "🛒 Order Now",
-    confirm_order: "✅ Confirm Order",
-    cancel: "✖️ Cancel",
-    order_created: "✅ Your order has been placed!\n\n🧾 Order ID: #{id}\n📦 Product: {product}\n💰 Total: {price} Toman\n\nThe admin will contact you soon to complete payment & delivery. Thank you 🙏",
-    order_failed: "❌ Failed to place order. Please try again.",
+    order_now: "🛒 Buy / Order",
     product_not_found: "❌ Product not found or inactive.",
+    confirm_order_title: "🧾 <b>Confirm Order & Payment Method</b>",
+    order_qty_line: "🔢 Quantity: <b>{qty}</b>",
+    order_unit_price: "💵 Unit price: {price} {currency}",
+    order_total_line: "💰 Total: <b>{total} {currency}</b>",
+    wallet_balance_line: "💳 Your wallet balance: <b>{balance} {currency}</b>",
+    pay_with_wallet: "💳 Pay instantly with Wallet",
+    pay_manual: "🧾 Place Order (Manual payment)",
+    no_payment_methods: "⚠️ No payment methods are currently enabled. Please contact support.",
+    insufficient_balance_toast: "Insufficient balance! (short by {missing} {currency})",
+    insufficient_balance_msg: "❌ <b>Insufficient wallet balance!</b>\n\n💰 Order total: {total} {currency}\n💳 Current balance: {balance} {currency}\n📉 Missing: <b>{missing} {currency}</b>\n\nYou can top up your wallet or place a manual order.",
+    duplicate_order_toast: "This order was already placed.",
+    out_of_stock_toast: "Not enough stock available!",
+    order_created_manual: "✅ <b>Your order has been placed!</b>\n\n🧾 Order ID: <b>#{id}</b>\n📦 Product: {product}\n🔢 Quantity: {qty}\n💰 Total: <b>{price} {currency}</b>\n💳 Payment: Manual\n\nThe admin will contact you soon to complete payment & delivery. Thank you 🙏",
+    order_created_wallet: "✅ <b>Payment successful & order confirmed!</b>\n\n🧾 Order ID: <b>#{id}</b>\n📦 Product: {product}\n🔢 Quantity: {qty}\n💰 Paid: <b>{price} {currency}</b>\n💳 Remaining balance: <b>{balance} {currency}</b>\n\nThank you for your purchase 🙏",
+    order_failed: "❌ Failed to place order. Please try again.",
+
+    // Orders
     no_orders: "📭 You haven't placed any orders yet.\nVisit the Shop menu to place your first order.",
-    my_orders_title: "📦 Your recent orders:",
+    my_orders_title: "📦 <b>Your orders:</b>",
     status_pending: "⏳ Pending",
     status_paid: "✅ Paid",
     status_cancelled: "❌ Cancelled",
-    about_text: "ℹ️ <b>About Us</b>\n\n{shop}\n\nYour shop description goes here. Edit texts in <code>src/i18n.js</code>.\n\n📞 Support: {support}",
-    help_text: "❓ <b>Help</b>\n\n• /start — Start & main menu\n• /lang — Change language\n• /id — Show your numeric ID\n• /help — This help\n\nTo buy, go to Shop from the main menu and tap a product.",
+    pay_method_wallet: "Wallet",
+    pay_method_manual: "Manual",
+    order_paid_user_notify: "✅ <b>Payment for order #{id} confirmed!</b>\n\n📦 Product: {product} (×{qty})\n💰 Total: {price} {currency}\n\nThank you for your purchase 🙏",
+    order_cancelled_user_notify: "❌ <b>Order #{id} has been cancelled.</b>\n\n📦 Product: {product} (×{qty})\n💰 Total: {price} {currency}",
+    order_cancelled_refund_note: "\n\n💳 <b>{price} {currency}</b> has been refunded to your wallet.\nNew balance: <b>{balance} {currency}</b>",
+
+    // Profile & Referrals
+    profile_body:
+      "👤 <b>Your Profile</b>\n\n" +
+      "🏷 Name: <b>{name}</b>\n" +
+      "🆔 Numeric ID: <code>{id}</code>\n" +
+      "🔖 Username: {username}\n" +
+      "📅 Joined: {joined}\n" +
+      "🙋‍♂️ Invited by: {referrer}\n" +
+      "━━━━━━━━━━━━━━\n" +
+      "💳 Wallet balance: <b>{balance} {currency}</b>\n" +
+      "📦 Orders: <b>{orders_count}</b> (total paid: {spent} {currency})\n" +
+      "👥 Referrals: <b>{ref_count}</b>\n" +
+      "🎁 Referral earnings: <b>{ref_earned} {currency}</b>",
+    no_referrer: "None",
+    no_username: "Not set",
+    referral_disabled: "⚠️ Referral program is currently disabled.",
+    referral_page:
+      "🤝 <b>Invite & Earn</b>\n\n" +
+      "{custom_text}" +
+      "🎁 Signup bonus per referral: <b>{bonus} {currency}</b>\n" +
+      "💸 Purchase commission: <b>{percent}%</b>\n\n" +
+      "📊 <b>Your Referral Stats:</b>\n" +
+      "👥 Invited users: <b>{count}</b>\n" +
+      "💰 Total earned: <b>{earned} {currency}</b>\n\n" +
+      "🔗 <b>Your personal invite link</b> (tap to copy):\n" +
+      "<code>{link}</code>",
+    referral_default_intro: "Invite your friends to {shop} with your personal link below and earn rewards straight into your wallet!\n\n",
+    referral_bot_username_missing: "⚠️ Bot username is not configured yet. Admin can set it in Settings.",
+    referral_share_btn: "📤 Share Invite Link",
+    referral_share_text: "Hey! Join {shop} using my invite link 🛍️",
+    referral_list_btn: "👥 Invited Users ({count})",
+    referral_list_title: "👥 <b>Your Referrals</b> ({count}):",
+    referral_list_empty: "📭 Nobody has joined via your link yet.\nShare your invite link with friends!",
+    referral_joined_notify: "🎉 <b>New Referral!</b>\n\n{name} joined the bot using your invite link.",
+    referral_joined_bonus_line: "\n🎁 Signup bonus: <b>+{bonus} {currency}</b> added to your wallet!\n💳 New balance: <b>{balance} {currency}</b>",
+    referral_commission_notify: "💸 <b>Referral Commission!</b>\n\nOne of your referrals paid for order #{order_id}.\n🎁 Your commission ({percent}%): <b>+{amount} {currency}</b>\n💳 New balance: <b>{balance} {currency}</b>",
+
+    // Wallet & Top-up
+    wallet_disabled: "⚠️ Wallet system is currently disabled.",
+    wallet_page:
+      "💳 <b>Your Wallet</b>\n\n" +
+      "💰 Current balance: <b>{balance} {currency}</b>\n" +
+      "⏳ Pending top-up requests: <b>{pending}</b>\n\n" +
+      "Use your wallet balance for instant checkout in the shop.",
+    wallet_topup_btn: "➕ Top Up Wallet",
+    wallet_tx_btn: "📜 Transaction History",
+    wallet_reqs_btn: "🧾 My Top-Up Requests",
+    wallet_choose_amount: "➕ <b>Top Up Wallet</b>\n\nSelect an amount or enter a custom amount:\n(Minimum top-up: <b>{min} {currency}</b>)",
+    wallet_custom_amount_btn: "✏️ Custom Amount",
+    wallet_enter_amount: "✏️ Enter top-up amount as a number ({currency}):\n(Min: {min} {currency} — send /cancel to abort)",
+    wallet_invalid_amount: "❌ Invalid amount. Please send numbers only, at least <b>{min} {currency}</b>:",
+    wallet_payment_details:
+      "💳 <b>Payment Details for {amount} {currency} Top-Up</b>\n\n" +
+      "{card_block}" +
+      "{instructions}\n\n" +
+      "📸 After transferring, send the <b>receipt photo</b> or <b>tracking code</b> here.\n" +
+      "Send /cancel to abort.",
+    wallet_card_line: "🏦 Card / Account:\n<code>{card}</code>",
+    wallet_holder_line: "\n👤 Holder: <b>{holder}</b>",
+    wallet_no_card_notice: "ℹ️ Payment account is not set yet. Please contact support ({support}) before paying.",
+    wallet_default_instructions: "Transfer the exact amount and send the receipt photo or tracking number for admin approval.",
+    wallet_receipt_required: "❌ Please send a receipt photo or tracking code text (or send /cancel).",
+    wallet_topup_submitted: "✅ <b>Top-up request #{id} submitted!</b>\n\n💰 Amount: <b>{amount} {currency}</b>\n⏳ Status: Pending admin review\n\nYou'll be notified once reviewed.",
+    wallet_tx_title: "📜 <b>Wallet Transaction History:</b>",
+    wallet_tx_empty: "📭 No wallet transactions yet.",
+    wallet_reqs_title: "🧾 <b>Your Recent Top-Up Requests:</b>",
+    wallet_reqs_empty: "📭 No top-up requests yet.",
+    topup_status_pending: "⏳ Pending",
+    topup_status_approved: "✅ Approved",
+    topup_status_rejected: "❌ Rejected",
+    tx_topup: "➕ Wallet top-up",
+    tx_order_payment: "🛒 Order payment",
+    tx_order_refund: "↩️ Order refund",
+    tx_referral_bonus: "🎁 Referral signup bonus",
+    tx_referral_commission: "💸 Referral commission",
+    tx_admin_credit: "➕ Admin credit",
+    tx_admin_debit: "➖ Admin debit",
+    topup_approved_user: "✅ <b>Top-up request #{id} approved!</b>\n\n💰 Amount: <b>+{amount} {currency}</b>\n💳 New wallet balance: <b>{balance} {currency}</b>",
+    topup_rejected_user: "❌ <b>Top-up request #{id} was rejected.</b>\n\n💰 Amount: {amount} {currency}\nContact support ({support}) if needed.",
+    wallet_adjusted_credit_user: "💳 <b>Wallet Credited!</b>\n\n➕ Amount: <b>+{amount} {currency}</b>\n📝 Note: {note}\n💰 New balance: <b>{balance} {currency}</b>",
+    wallet_adjusted_debit_user: "💳 <b>Wallet Debited</b>\n\n➖ Amount: <b>-{amount} {currency}</b>\n📝 Note: {note}\n💰 New balance: <b>{balance} {currency}</b>",
+
+    // Info pages & commands
+    about_text: "ℹ️ <b>About Us</b>\n\n{shop}\n\nYour shop description goes here. Admin can edit this text in <b>Admin Panel → Settings</b>.\n\n📞 Support: {support}",
+    help_text: "❓ <b>Help</b>\n\n• /start — Start & main menu\n• /profile — Profile & invite link\n• /wallet — Wallet & top-up\n• /lang — Change language\n• /id — Show your numeric ID\n• /cancel — Cancel current action\n• /help — This help\n\nTo buy, open Shop from the main menu and tap a product.",
     support_text: "💬 <b>Support</b>\n\nTap the button below to contact support:\n{support}",
     contact_admin: "💬 Message Support",
     lang_changed: "✅ Language set to English.",
-    your_id: "🆔 Your numeric ID: <code>{id}</code>\n\nIf you are the bot admin, put this ID in the ADMIN_ID variable in Cloudflare.",
-    admin_only: "⛔️ You don't have admin access.",
-    admin_title: "🛠 <b>Admin Panel</b>\n\nChoose an option:",
-    admin_stats: "📊 Statistics",
-    admin_add_product: "➕ Add Product",
-    admin_products: "🛍️ Manage Products",
-    admin_orders: "📦 Recent Orders",
-    admin_broadcast: "📢 Broadcast",
-    admin_cancel_state: "✖️ Cancel current action",
-    stats_text: "📊 <b>Bot Statistics</b>\n\n👥 Users: {users}\n🛍️ Active products: {products}\n📦 Total orders: {orders}\n💰 Revenue (orders): {revenue} Toman",
-    add_product_started: "➕ Adding a new product started.\nSend /cancel to abort.\n\n👉 Product name (Persian):",
-    step_name_en: "👉 Product name (English):",
-    step_desc_fa: "👉 Description (Persian):\n(send '-' if none)",
-    step_desc_en: "👉 Description (English):\n(send '-' if none)",
-    step_price: "👉 Price (Toman, numbers only):",
-    step_image: "👉 Product image URL:\n(send '-' if none)",
-    invalid_price: "❌ Price must be a number. Please send again:",
-    product_added: "✅ New product added:\n\n{product}\n💰 {price} Toman",
-    product_deactivated: "✅ Product #{id} deactivated.",
-    no_admin_products: "No active products.",
-    manage_products_title: "🛍️ Manage products — tap one to deactivate:",
-    recent_orders_title: "📦 Recent orders:",
-    broadcast_prompt: "📢 Send the broadcast message text:\n(It will be sent to all bot users)\nSend /cancel to abort",
-    broadcast_done: "✅ Broadcast finished.\nSent: {ok} | Failed/blocked: {fail}",
+    your_id: "🆔 Your numeric ID: <code>{id}</code>",
     cancelled: "✖️ Current action cancelled.",
-    nothing_to_cancel: "No action in progress.",
+    nothing_to_cancel: "ℹ️ No action in progress to cancel.",
     unknown_action: "This button has expired. Send /start.",
-    new_order_admin: "🔔 <b>New Order!</b>\n\n🧾 ID: #{id}\n👤 Customer: {name} ({user_id})\n📦 Product: {product}\n💰 Total: {price} Toman",
-    footer_hint: "Send /lang to change language 🌐",
+
+    // Admin panel
+    admin_only: "⛔️ You don't have admin access.",
+    admin_title: "🛠 <b>Admin Panel</b>\n\nManage all products, orders, users, wallet & settings:",
+    admin_stats: "📊 Statistics",
+    admin_products: "🛍️ Manage Products",
+    admin_add_product: "➕ Add Product",
+    admin_orders: "📦 Manage Orders ({pending})",
+    admin_topups: "💳 Top-Up Requests ({pending})",
+    admin_users: "👥 Users & Wallet",
+    admin_settings: "⚙️ Shop Settings",
+    admin_broadcast: "📢 Broadcast",
+
+    // Admin stats
+    stats_text:
+      "📊 <b>Bot Statistics</b>\n\n" +
+      "👥 <b>Users:</b>\n" +
+      "• Total: <b>{users}</b> (last 7d: {users_7d})\n" +
+      "• Blocked bot: {blocked} | Banned: {banned}\n\n" +
+      "🛍️ <b>Products:</b>\n" +
+      "• Active: <b>{products_active}</b> / Total: {products_total}\n\n" +
+      "📦 <b>Orders:</b>\n" +
+      "• Total: <b>{orders_total}</b>\n" +
+      "• ✅ Paid: <b>{orders_paid}</b> | ⏳ Pending: <b>{orders_pending}</b> | ❌ Cancelled: {orders_cancelled}\n" +
+      "• 💰 Real revenue (paid): <b>{revenue_paid} {currency}</b>\n" +
+      "• ⏳ Pending amount: {revenue_pending} {currency}\n\n" +
+      "💳 <b>Wallet:</b>\n" +
+      "• Total user balances: <b>{total_wallet} {currency}</b>\n" +
+      "• Pending top-ups: <b>{pending_topups}</b> ({pending_topups_sum} {currency})\n\n" +
+      "🤝 <b>Referrals:</b>\n" +
+      "• Total referrals: <b>{referrals_count}</b>\n" +
+      "• Total rewards paid: <b>{referrals_paid} {currency}</b>",
+
+    // Admin products
+    manage_products_title: "🛍️ <b>Manage Products</b> ({total} total)\nTap a product to edit details, stock, or status:",
+    no_admin_products: "📭 No products added yet.",
+    admin_prod_detail:
+      "🛍️ <b>Manage Product #{id}</b>\n\n" +
+      "Status: <b>{status}</b>\n" +
+      "🇮🇷 Name (FA): {name_fa}\n" +
+      "🇬🇧 Name (EN): {name_en}\n" +
+      "💰 Price: <b>{price} {currency}</b>\n" +
+      "📦 Stock: <b>{stock}</b>\n" +
+      "🖼 Image: {has_image}\n\n" +
+      "📝 Description (FA):\n{desc_fa}\n\n" +
+      "📝 Description (EN):\n{desc_en}",
+    active_label: "✅ Active",
+    inactive_label: "🚫 Inactive",
+    has_image_yes: "Yes ✅",
+    has_image_no: "None",
+    edit_name_fa: "✏️ Name (FA)",
+    edit_name_en: "✏️ Name (EN)",
+    edit_desc_fa: "✏️ Desc (FA)",
+    edit_desc_en: "✏️ Desc (EN)",
+    edit_price: "💰 Price",
+    edit_stock: "📦 Stock",
+    edit_image: "🖼 Image",
+    toggle_deactivate: "🚫 Deactivate",
+    toggle_activate: "✅ Activate",
+    delete_product_btn: "🗑 Delete Permanently",
+    delete_product_confirm: "⚠️ Permanently delete product <b>#{id} ({name})</b>?\n(If orders exist for this product, only deactivation is allowed.)",
+    product_deleted: "🗑 Product #{id} deleted.",
+    product_has_orders: "⚠️ This product has {count} existing order(s) and cannot be deleted. Deactivate it instead.",
+    product_updated: "✅ Product #{id} updated.",
+    edit_field_prompt_text: "✏️ Send the new value for <b>{label}</b>:\n(send '-' to clear, /cancel to abort)",
+    edit_field_prompt_required: "✏️ Send the new value for <b>{label}</b>:\n(send /cancel to abort)",
+    edit_field_prompt_num: "🔢 Send the new non-negative integer for <b>{label}</b>:\n(send /cancel to abort)",
+    edit_field_prompt_img: "🖼 <b>Upload a photo directly</b> or send an <code>https://...</code> URL:\n(send '-' to remove, /cancel to abort)",
+    invalid_number: "❌ Please enter a valid non-negative integer:",
+    invalid_image: "❌ Invalid image. Upload a photo directly, send a valid <code>https://...</code> URL, or '-' to skip:",
+    invalid_empty: "❌ This field cannot be empty. Please send again:",
+
+    // Admin add product wizard
+    add_product_started: "➕ <b>Add New Product</b> (Step 1 of 7)\nSend /cancel to abort.\n\n👉 Product name (Persian):",
+    step_name_en: "Step 2 of 7\n👉 Product name (English):\n(send '-' to reuse Persian name)",
+    step_desc_fa: "Step 3 of 7\n👉 Description (Persian):\n(send '-' if none)",
+    step_desc_en: "Step 4 of 7\n👉 Description (English):\n(send '-' if none)",
+    step_price: "Step 5 of 7\n👉 Price ({currency}, numbers only):",
+    step_stock: "Step 6 of 7\n👉 Stock quantity (numbers only, e.g. 10 or 9999):",
+    step_image: "Step 7 of 7\n👉 <b>Upload a product photo directly</b> or send an <code>https://...</code> URL:\n(send '-' if none)",
+    product_added: "✅ <b>New product added!</b>\n\n🆔 #{id} — <b>{product}</b>\n💰 Price: {price} {currency}\n📦 Stock: {stock}",
+
+    // Admin orders
+    admin_orders_title: "📦 <b>Manage Orders</b> ({filter} — {total}):",
+    filter_all: "All",
+    filter_pending: "Pending",
+    filter_paid: "Paid",
+    filter_cancelled: "Cancelled",
+    admin_order_detail:
+      "🧾 <b>Order #{id} Details</b>\n\n" +
+      "📌 Status: <b>{status}</b>\n" +
+      "👤 Customer: {customer}\n" +
+      "🆔 ID: <code>{user_id}</code>\n" +
+      "📦 Product: <b>{product}</b>\n" +
+      "🔢 Quantity: {qty}\n" +
+      "💰 Total: <b>{price} {currency}</b>\n" +
+      "💳 Method: {method}\n" +
+      "📅 Created: {date}" +
+      "{refund_line}",
+    order_refunded_line: "\n↩️ Refunded to customer wallet ✅",
+    btn_approve_order: "✅ Mark as Paid",
+    btn_cancel_order: "❌ Cancel Order (restore stock)",
+    btn_cancel_refund: "❌ Cancel + Refund to Wallet",
+    btn_cancel_no_refund: "❌ Cancel without Refund",
+    order_already_processed: "⚠️ This order's status has already changed.",
+    order_approved_toast: "✅ Order marked as paid",
+    order_cancelled_toast: "❌ Order cancelled",
+    new_order_admin:
+      "🔔 <b>New Order #{id}!</b>\n\n" +
+      "👤 Customer: {customer} (<code>{user_id}</code>)\n" +
+      "📦 Product: <b>{product}</b> (×{qty})\n" +
+      "💰 Total: <b>{price} {currency}</b>\n" +
+      "💳 Method: {method} | Status: {status}",
+    view_order_btn: "🧾 View Order #{id}",
+
+    // Admin topups
+    admin_topups_title: "💳 <b>Top-Up Requests</b> ({filter} — {total}):",
+    no_topups: "📭 No top-up requests here.",
+    admin_topup_detail:
+      "💳 <b>Top-Up Request #{id}</b>\n\n" +
+      "📌 Status: <b>{status}</b>\n" +
+      "👤 User: {customer} (<code>{user_id}</code>)\n" +
+      "💰 Amount: <b>{amount} {currency}</b>\n" +
+      "📝 Receipt / Tracking: {receipt}\n" +
+      "📅 Date: {date}",
+    btn_approve_topup: "✅ Approve & Credit Wallet",
+    btn_reject_topup: "❌ Reject Request",
+    topup_already_reviewed: "⚠️ This request was already reviewed.",
+    topup_approved_toast: "✅ Wallet credited",
+    topup_rejected_toast: "❌ Request rejected",
+    new_topup_admin:
+      "🔔 <b>New Top-Up Request #{id}!</b>\n\n" +
+      "👤 User: {customer} (<code>{user_id}</code>)\n" +
+      "💰 Amount: <b>{amount} {currency}</b>\n" +
+      "📝 Receipt / Note: {receipt}",
+
+    // Admin users
+    admin_users_title: "👥 <b>Manage Users</b> ({total} total):",
+    btn_search_user: "🔍 Search (ID or @username)",
+    search_user_prompt: "🔍 Send numeric ID, <code>@username</code>, or part of the user's name:\n(send /cancel to abort)",
+    search_user_empty: "😕 No matching user found.",
+    search_user_results: "🔍 <b>Search Results:</b>",
+    admin_user_detail:
+      "👤 <b>Manage User</b>\n\n" +
+      "🏷 Name: {customer}\n" +
+      "🆔 ID: <code>{id}</code>\n" +
+      "🌐 Language: {lang}\n" +
+      "📌 Status: {status}\n" +
+      "🙋‍♂️ Referrer: {referrer}\n" +
+      "📅 Joined: {joined}\n" +
+      "👁 Last seen: {last_seen}\n" +
+      "━━━━━━━━━━━━━━\n" +
+      "💳 Wallet: <b>{balance} {currency}</b>\n" +
+      "📦 Orders: {orders_count} (paid: {spent} {currency})\n" +
+      "👥 Referrals: {ref_count} (earned: {ref_earned} {currency})",
+    user_status_ok: "✅ Active",
+    user_status_banned: "🚫 Banned by admin",
+    user_status_blocked: "🔇 Blocked bot",
+    btn_credit_wallet: "➕ Credit Wallet",
+    btn_debit_wallet: "➖ Debit Wallet",
+    btn_user_tx: "📜 User Transactions",
+    btn_ban_user: "🚫 Ban User",
+    btn_unban_user: "✅ Unban User",
+    cannot_ban_admin: "⛔️ You cannot ban an admin.",
+    wallet_adjust_prompt_credit: "➕ Send amount to <b>credit</b> user <code>{id}</code>:\n(optional note on second line — send /cancel to abort)",
+    wallet_adjust_prompt_debit: "➖ Send amount to <b>debit</b> user <code>{id}</code> (balance: {balance} {currency}):\n(optional note on second line — send /cancel to abort)",
+    wallet_debit_exceeds: "❌ Debit amount exceeds user balance ({balance} {currency}).",
+    wallet_adjust_done: "✅ User <code>{id}</code> wallet updated.\n💰 New balance: <b>{balance} {currency}</b>",
+
+    // Admin settings
+    settings_hub_title: "⚙️ <b>Shop Settings</b>\n\nChoose a category to view and edit:",
+    setg_gen: "🏪 General (name, currency, usernames)",
+    setg_txt: "📝 Texts (welcome, about, help)",
+    setg_pay: "💳 Wallet & Payment Card",
+    setg_ref: "🤝 Referral Program",
+    setg_sys: "🔧 System & Maintenance",
+    setting_default_tag: "(default)",
+    setting_edit_prompt:
+      "⚙️ <b>Edit Setting: {label}</b>\n\n" +
+      "📌 Current value:\n<code>{current}</code>\n\n" +
+      "{hint}\n\n" +
+      "Send the new value (or use buttons below):",
+    setting_saved: "✅ Setting <b>{label}</b> saved.",
+    setting_reset_done: "↩️ Setting <b>{label}</b> reset to default.",
+    setting_invalid: "❌ Invalid value. {hint}",
+
+    // Admin broadcast
+    broadcast_prompt:
+      "📢 <b>Safe Broadcast</b>\n\n" +
+      "Send the message text (or a <b>photo with caption</b>).\n" +
+      "You'll see a preview first, and HTML characters are safely escaped.\n" +
+      "Send /cancel to abort.",
+    broadcast_preview:
+      "👁 <b>Broadcast Preview</b>\n" +
+      "👥 Active recipients: <b>{total}</b>\n" +
+      "📦 Sent in batches of {batch} (Cloudflare Free Tier safe)\n" +
+      "━━━━━━━━━━━━━━\n" +
+      "{preview}",
+    broadcast_send_btn: "🚀 Confirm & Start",
+    broadcast_continue_btn: "▶️ Send Next Batch ({remaining} left)",
+    broadcast_progress:
+      "📤 <b>Batch sent!</b>\n\n" +
+      "✅ Sent so far: <b>{ok}</b>\n" +
+      "❌ Failed: <b>{fail}</b> (newly blocked: {blocked})\n" +
+      "⏳ Remaining: <b>{remaining}</b>\n\n" +
+      "Tap below to continue:",
+    broadcast_done:
+      "✅ <b>Broadcast finished!</b>\n\n" +
+      "✔️ Sent: <b>{ok}</b>\n" +
+      "❌ Failed: <b>{fail}</b> (newly marked blocked: {blocked})",
   },
 };
 
