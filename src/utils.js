@@ -112,10 +112,11 @@ export function extractPhotoFileId(msg) {
 
 export function getAdminIds(env) {
   const raw = [env.ADMIN_ID, env.ADMIN_IDS]
-    .filter(Boolean)
+    .filter((v) => v !== undefined && v !== null && v !== "")
+    .map((v) => String(v))
     .join(",")
-    .split(",")
-    .map((s) => s.trim())
+    .split(/[\s,;]+/)
+    .map((s) => s.trim().replace(/^["']|["']$/g, ""))
     .filter((s) => /^\d+$/.test(s));
   return [...new Set(raw)];
 }
@@ -170,8 +171,9 @@ export function renderSafeTemplate(template, vars = {}) {
 }
 
 export function userLink(userId, name, username) {
-  const label = esc(name || (username ? `@${username}` : `#${userId}`));
+  const cleanName = String(name ?? "").trim();
   const uname = normalizeUsername(username);
+  const label = esc(cleanName || (uname ? `@${uname}` : `#${userId}`));
   const suffix = uname ? ` (@${esc(uname)})` : "";
   return `<a href="tg://user?id=${esc(userId)}">${label}</a>${suffix}`;
 }

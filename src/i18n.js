@@ -154,6 +154,7 @@ export const texts = {
     cancelled: "✖️ عملیات جاری لغو شد.",
     nothing_to_cancel: "ℹ️ عملیات جاری‌ای برای لغو وجود ندارد.",
     unknown_action: "این دکمه منقضی شده. /start را بفرستید.",
+    action_error: "❌ خطایی رخ داد. لطفاً /start را بزنید و دوباره تلاش کنید.",
 
     // Admin panel
     admin_only: "⛔️ شما دسترسی ادمین ندارید.",
@@ -399,7 +400,7 @@ export const texts = {
     out_of_stock: "❌ Out of stock",
     order_now: "🛒 Buy / Order",
     product_not_found: "❌ Product not found or inactive.",
-    confirm_order_title: "🧾 <b>Confirm Order & Payment Method</b>",
+    confirm_order_title: "🧾 <b>Confirm Order &amp; Payment Method</b>",
     order_qty_line: "🔢 Quantity: <b>{qty}</b>",
     order_unit_price: "💵 Unit price: {price} {currency}",
     order_total_line: "💰 Total: <b>{total} {currency}</b>",
@@ -411,8 +412,8 @@ export const texts = {
     insufficient_balance_msg: "❌ <b>Insufficient wallet balance!</b>\n\n💰 Order total: {total} {currency}\n💳 Current balance: {balance} {currency}\n📉 Missing: <b>{missing} {currency}</b>\n\nYou can top up your wallet or place a manual order.",
     duplicate_order_toast: "This order was already placed.",
     out_of_stock_toast: "Not enough stock available!",
-    order_created_manual: "✅ <b>Your order has been placed!</b>\n\n🧾 Order ID: <b>#{id}</b>\n📦 Product: {product}\n🔢 Quantity: {qty}\n💰 Total: <b>{price} {currency}</b>\n💳 Payment: Manual\n\nThe admin will contact you soon to complete payment & delivery. Thank you 🙏",
-    order_created_wallet: "✅ <b>Payment successful & order confirmed!</b>\n\n🧾 Order ID: <b>#{id}</b>\n📦 Product: {product}\n🔢 Quantity: {qty}\n💰 Paid: <b>{price} {currency}</b>\n💳 Remaining balance: <b>{balance} {currency}</b>\n\nThank you for your purchase 🙏",
+    order_created_manual: "✅ <b>Your order has been placed!</b>\n\n🧾 Order ID: <b>#{id}</b>\n📦 Product: {product}\n🔢 Quantity: {qty}\n💰 Total: <b>{price} {currency}</b>\n💳 Payment: Manual\n\nThe admin will contact you soon to complete payment &amp; delivery. Thank you 🙏",
+    order_created_wallet: "✅ <b>Payment successful &amp; order confirmed!</b>\n\n🧾 Order ID: <b>#{id}</b>\n📦 Product: {product}\n🔢 Quantity: {qty}\n💰 Paid: <b>{price} {currency}</b>\n💳 Remaining balance: <b>{balance} {currency}</b>\n\nThank you for your purchase 🙏",
     order_failed: "❌ Failed to place order. Please try again.",
 
     // Orders
@@ -444,7 +445,7 @@ export const texts = {
     no_username: "Not set",
     referral_disabled: "⚠️ Referral program is currently disabled.",
     referral_page:
-      "🤝 <b>Invite & Earn</b>\n\n" +
+      "🤝 <b>Invite &amp; Earn</b>\n\n" +
       "{custom_text}" +
       "🎁 Signup bonus per referral: <b>{bonus} {currency}</b>\n" +
       "💸 Purchase commission: <b>{percent}%</b>\n\n" +
@@ -511,7 +512,7 @@ export const texts = {
 
     // Info pages & commands
     about_text: "ℹ️ <b>About Us</b>\n\n{shop}\n\nYour shop description goes here. Admin can edit this text in <b>Admin Panel → Settings</b>.\n\n📞 Support: {support}",
-    help_text: "❓ <b>Help</b>\n\n• /start — Start & main menu\n• /profile — Profile & invite link\n• /wallet — Wallet & top-up\n• /lang — Change language\n• /id — Show your numeric ID\n• /cancel — Cancel current action\n• /help — This help\n\nTo buy, open Shop from the main menu and tap a product.",
+    help_text: "❓ <b>Help</b>\n\n• /start — Start &amp; main menu\n• /profile — Profile &amp; invite link\n• /wallet — Wallet &amp; top-up\n• /lang — Change language\n• /id — Show your numeric ID\n• /cancel — Cancel current action\n• /help — This help\n\nTo buy, open Shop from the main menu and tap a product.",
     support_text: "💬 <b>Support</b>\n\nTap the button below to contact support:\n{support}",
     contact_admin: "💬 Message Support",
     lang_changed: "✅ Language set to English.",
@@ -519,10 +520,11 @@ export const texts = {
     cancelled: "✖️ Current action cancelled.",
     nothing_to_cancel: "ℹ️ No action in progress to cancel.",
     unknown_action: "This button has expired. Send /start.",
+    action_error: "❌ Something went wrong. Please send /start and try again.",
 
     // Admin panel
     admin_only: "⛔️ You don't have admin access.",
-    admin_title: "🛠 <b>Admin Panel</b>\n\nManage all products, orders, users, wallet & settings:",
+    admin_title: "🛠 <b>Admin Panel</b>\n\nManage all products, orders, users, wallet &amp; settings:",
     admin_stats: "📊 Statistics",
     admin_products: "🛍️ Manage Products",
     admin_add_product: "➕ Add Product",

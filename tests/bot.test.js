@@ -25,6 +25,11 @@ function createMockD1(initialSql = SCHEMA_SQL) {
   function makeStmt(sql, params = []) {
     return {
       bind(...args) {
+        for (let i = 0; i < args.length; i++) {
+          if (args[i] === undefined) {
+            throw new TypeError(`D1_TYPE_ERROR: Type 'undefined' not supported at bind index ${i} in SQL: ${sql}`);
+          }
+        }
         return makeStmt(sql, args);
       },
       async first() {
@@ -62,8 +67,8 @@ function createMockD1(initialSql = SCHEMA_SQL) {
 /**
  * Installs a mock Telegram Bot API fetch handler and captures all outgoing calls.
  */
-function createHarness({ adminId = "100", blockedUsers = new Set(), failSendPhoto = false } = {}) {
-  const DB = createMockD1();
+function createHarness({ adminId = "100", blockedUsers = new Set(), failSendPhoto = false, initialSql = SCHEMA_SQL } = {}) {
+  const DB = createMockD1(initialSql);
   const calls = [];
   let nextMsgId = 1000;
 
@@ -736,4 +741,217 @@ test("All static t(lang, 'key') calls reference valid i18n keys", () => {
   }
   assert.deepEqual(missing, []);
 });
+
+test("Auto-migration: unmigrated v1 D1 database self-heals on first button click without losing data", async () => {
+  const v1Sql = `
+    CREATE TABLE users (
+      id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, last_name TEXT,
+      language_code TEXT DEFAULT 'fa', is_blocked INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      last_seen_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE products (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name_fa TEXT NOT NULL, name_en TEXT NOT NULL,
+      description_fa TEXT DEFAULT '', description_en TEXT DEFAULT '',
+      price INTEGER NOT NULL DEFAULT 0, image_url TEXT DEFAULT '',
+      stock INTEGER DEFAULT 9999, is_active INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE orders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
+      quantity INTEGER NOT NULL DEFAULT 1, total_price INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending', created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE user_state (
+      user_id INTEGER PRIMARY KEY, state TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0,
+      data TEXT DEFAULT '{}', updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO users (id, username, first_name, language_code) VALUES (100, 'boss', 'Admin', 'fa');
+    INSERT INTO users (id, username, first_name, language_code) VALUES (777, 'legacy', 'Omid', 'fa');
+    INSERT INTO products (name_fa, name_en, price, stock, is_active) VALUES ('کالای قدیم', 'Old Item', 40000, 12, 1);
+    INSERT INTO orders (user_id, product_id, quantity, total_price, status) VALUES (777, 1, 1, 40000, 'paid');
+  `;
+  const h = createHarness({ initialSql: v1Sql });
+  try {
+    const admin = { id: 100, first_name: "Admin", username: "boss" };
+    const user = { id: 777, first_name: "Omid", username: "legacy" };
+
+    // Tap EVERY core button directly against the unmigrated v1 DB!
+    for (const data of [
+      "menu:profile",
+      "menu:wallet",
+      "wal:topup",
+      "wal:tx:0",
+      "wal:reqs:0",
+      "menu:ref",
+      "ref:list:0",
+      "menu:shop",
+      "prod:1",
+      "ord:1:1",
+      "menu:orders",
+      "menu:about",
+      "menu:help",
+      "menu:support",
+      "menu:lang",
+      "lang:en",
+      "lang:fa",
+      "menu:main",
+      // Legacy v1 button callback_data aliases
+      "shop:page:0",
+      "product:1",
+      "order:1",
+      "confirm_order:1",
+    ]) {
+      h.clearCalls();
+      await handleCallback(h.env, makeCb(user, data));
+      const answers = h.calls.filter((c) => c.method === "answerCallbackQuery");
+      assert.equal(answers.length, 1, `Expected 1 answerCallbackQuery for user button "${data}"`);
+      assert.ok(
+        h.calls.some((c) => c.method === "editMessageText" || c.method === "sendMessage" || c.method === "sendPhoto"),
+        `Expected view render for user button "${data}"`
+      );
+    }
+
+    // Tap EVERY admin button (including legacy v1 admin:* buttons & every settings group)
+    for (const data of [
+      "menu:admin",
+      "adm:stats",
+      "adm:prods:0",
+      "adm:p:1",
+      "adm:pe:1:pr",
+      "adm:cancel",
+      "adm:ords:a:0",
+      "adm:ords:p:0",
+      "adm:ords:d:0",
+      "adm:ords:c:0",
+      "adm:o:1",
+      "adm:tops:p:0",
+      "adm:tops:a:0",
+      "adm:usrs:0",
+      "adm:u:777",
+      "adm:utx:777:0",
+      "adm:set",
+      "adm:setg:gen",
+      "adm:setg:txt",
+      "adm:setg:pay",
+      "adm:setg:ref",
+      "adm:setg:sys",
+      "adm:bc",
+      "adm:cancel",
+      // Legacy v1 admin buttons
+      "admin:stats",
+      "admin:products",
+      "admin:orders",
+      "admin:del:1",
+      "admin:add",
+      "admin:cancel_state",
+      "admin:broadcast",
+      "adm:cancel",
+    ]) {
+      h.clearCalls();
+      await handleCallback(h.env, makeCb(admin, data));
+      const answers = h.calls.filter((c) => c.method === "answerCallbackQuery");
+      assert.equal(answers.length, 1, `Expected 1 answerCallbackQuery for admin button "${data}"`);
+      assert.ok(
+        h.calls.some((c) => c.method === "editMessageText" || c.method === "sendMessage" || c.method === "sendPhoto"),
+        `Expected view render for admin button "${data}"`
+      );
+    }
+
+    // Existing v1 order preserved
+    const ord = await h.DB.prepare("SELECT total_price, status, payment_method FROM orders WHERE id = 1").first();
+    assert.equal(ord.total_price, 40000);
+    assert.equal(ord.status, "paid");
+    assert.equal(ord.payment_method, "manual");
+  } finally {
+    h.restore();
+  }
+});
+
+test("Auto-migration: completely empty D1 database initializes automatically", async () => {
+  const h = createHarness({ initialSql: "" });
+  try {
+    const user = { id: 888, first_name: "Fresh" };
+    await handleMessage(h.env, makeMsg(user, "/start fa"));
+    assert.ok(h.calls.some((c) => c.method === "sendMessage"));
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(user, "menu:profile"));
+    assert.equal(h.calls.filter((c) => c.method === "answerCallbackQuery").length, 1);
+    assert.ok(h.calls.some((c) => c.method === "editMessageText"));
+  } finally {
+    h.restore();
+  }
+});
+
+test("Resilience: callback exception alerts admin, old inaccessible msg sends new msg, menu:* clears stale state", async () => {
+  const h = createHarness();
+  try {
+    const admin = { id: 100, first_name: "Admin" };
+    await handleMessage(h.env, makeMsg(admin, "/start fa"));
+
+    // Navigating to menu:main clears stale user_state
+    await handleCallback(h.env, makeCb(admin, "wal:custom"));
+    let st = await h.DB.prepare("SELECT state FROM user_state WHERE user_id = 100").first();
+    assert.equal(st.state, "topup_amount");
+    await handleCallback(h.env, makeCb(admin, "menu:main"));
+    st = await h.DB.prepare("SELECT state FROM user_state WHERE user_id = 100").first();
+    assert.equal(st, null);
+
+    // Inaccessible message (date === 0) skips editMessageText and uses sendMessage directly
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "menu:shop", { date: 0, text: undefined }));
+    assert.ok(!h.calls.some((c) => c.method === "editMessageText"));
+    assert.ok(h.calls.some((c) => c.method === "sendMessage"));
+
+    // Unexpected DB error inside callback STILL calls answerCallbackQuery with diagnostic alert for admin
+    const brokenEnv = {
+      ...h.env,
+      DB: {
+        prepare() {
+          throw new Error("boom_db_failure");
+        },
+      },
+    };
+    h.clearCalls();
+    await handleCallback(brokenEnv, makeCb(admin, "menu:admin"));
+    const ans = h.calls.find((c) => c.method === "answerCallbackQuery");
+    assert.ok(ans);
+    assert.equal(ans.body.show_alert, true);
+    assert.match(ans.body.text, /boom_db_failure/);
+  } finally {
+    h.restore();
+  }
+});
+
+test("HTML parse error fallback retries cleanly without parse_mode", async () => {
+  const h = createHarness();
+  const prevFetch = globalThis.fetch;
+  let sawPlainRetry = false;
+  globalThis.fetch = async (url, opts) => {
+    const method = String(url).split("/").pop();
+    const body = opts?.body ? JSON.parse(opts.body) : {};
+    if (method === "editMessageText" && body.parse_mode === "HTML") {
+      return Response.json(
+        { ok: false, error_code: 400, description: "Bad Request: can't parse entities: test" },
+        { status: 400 }
+      );
+    }
+    if (method === "editMessageText" && !body.parse_mode) {
+      sawPlainRetry = true;
+      assert.doesNotMatch(body.text, /<b>|<\/b>/);
+    }
+    return prevFetch(url, opts);
+  };
+  try {
+    const user = { id: 901, first_name: "Test" };
+    await handleMessage(h.env, makeMsg(user, "/start fa"));
+    await handleCallback(h.env, makeCb(user, "menu:help"));
+    assert.equal(sawPlainRetry, true);
+  } finally {
+    globalThis.fetch = prevFetch;
+    h.restore();
+  }
+});
+
 

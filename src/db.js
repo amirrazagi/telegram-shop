@@ -4,6 +4,280 @@ import { normalizeLang } from "./i18n.js";
 import { buildDefaultSettings } from "./settings-schema.js";
 import { normalizeUsername, parseStrictInt } from "./utils.js";
 
+// ---------------- Automatic Idempotent Schema Migration ----------------
+
+const migratedDbs = new WeakSet();
+const migratingDbs = new WeakMap();
+
+const REQUIRED_TABLES = [
+  "users",
+  "products",
+  "orders",
+  "referrals",
+  "wallet_transactions",
+  "topup_requests",
+  "user_state",
+  "settings",
+];
+
+const USER_V2_COLUMNS = [
+  ["lang_selected", "INTEGER NOT NULL DEFAULT 0"],
+  ["visit_count", "INTEGER NOT NULL DEFAULT 1"],
+  ["wallet_balance", "INTEGER NOT NULL DEFAULT 0"],
+  ["referred_by", "INTEGER"],
+  ["is_banned", "INTEGER NOT NULL DEFAULT 0"],
+];
+
+const ORDER_V2_COLUMNS = [
+  ["payment_method", "TEXT NOT NULL DEFAULT 'manual'"],
+  ["nonce", "TEXT"],
+  ["referral_rewarded", "INTEGER NOT NULL DEFAULT 0"],
+  ["refunded", "INTEGER NOT NULL DEFAULT 0"],
+  ["updated_at", "TEXT"],
+];
+
+/**
+ * Ensures all v2 tables, columns, indexes, and default settings exist in D1.
+ * Runs at most once per Worker isolate cold start so unmigrated v1 databases
+ * (or partially run Dashboard Console migrations) automatically self-heal without
+ * breaking inline buttons or losing existing data.
+ */
+export async function ensureSchema(env) {
+  const db = env?.DB;
+  if (!db) return;
+  if (migratedDbs.has(db)) return;
+  if (migratingDbs.has(db)) return migratingDbs.get(db);
+
+  const task = (async () => {
+    const [tablesRes, userColsRes, orderColsRes] = await Promise.all([
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all(),
+      db.prepare("PRAGMA table_info(users)").all().catch(() => ({ results: [] })),
+      db.prepare("PRAGMA table_info(orders)").all().catch(() => ({ results: [] })),
+    ]);
+
+    const tables = new Set((tablesRes?.results || []).map((r) => r.name));
+    const userCols = new Set((userColsRes?.results || []).map((r) => r.name));
+    const orderCols = new Set((orderColsRes?.results || []).map((r) => r.name));
+
+    const ready =
+      REQUIRED_TABLES.every((name) => tables.has(name)) &&
+      USER_V2_COLUMNS.every(([col]) => userCols.has(col)) &&
+      ORDER_V2_COLUMNS.every(([col]) => orderCols.has(col));
+
+    if (ready) {
+      migratedDbs.add(db);
+      return;
+    }
+
+    const runSafe = async (sql) => {
+      try {
+        await db.prepare(sql).run();
+        return true;
+      } catch (e) {
+        const msg = String(e?.message || e).toLowerCase();
+        if (msg.includes("duplicate column") || msg.includes("already exists")) return false;
+        throw e;
+      }
+    };
+
+    if (!tables.has("users")) {
+      await runSafe(`CREATE TABLE IF NOT EXISTS users (
+        id              INTEGER PRIMARY KEY,
+        username        TEXT DEFAULT '',
+        first_name      TEXT DEFAULT '',
+        last_name       TEXT DEFAULT '',
+        language_code   TEXT NOT NULL DEFAULT 'fa',
+        lang_selected   INTEGER NOT NULL DEFAULT 0,
+        visit_count     INTEGER NOT NULL DEFAULT 1,
+        wallet_balance  INTEGER NOT NULL DEFAULT 0,
+        referred_by     INTEGER,
+        is_blocked      INTEGER NOT NULL DEFAULT 0,
+        is_banned       INTEGER NOT NULL DEFAULT 0,
+        created_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_seen_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (referred_by) REFERENCES users(id)
+      )`);
+    }
+
+    if (!tables.has("products")) {
+      await runSafe(`CREATE TABLE IF NOT EXISTS products (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        name_fa         TEXT NOT NULL,
+        name_en         TEXT NOT NULL,
+        description_fa  TEXT DEFAULT '',
+        description_en  TEXT DEFAULT '',
+        price           INTEGER NOT NULL DEFAULT 0,
+        image_url       TEXT DEFAULT '',
+        stock           INTEGER NOT NULL DEFAULT 9999,
+        is_active       INTEGER NOT NULL DEFAULT 1,
+        created_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`);
+    }
+
+    if (!tables.has("orders")) {
+      await runSafe(`CREATE TABLE IF NOT EXISTS orders (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id           INTEGER NOT NULL,
+        product_id        INTEGER NOT NULL,
+        quantity          INTEGER NOT NULL DEFAULT 1,
+        total_price       INTEGER NOT NULL DEFAULT 0,
+        payment_method    TEXT NOT NULL DEFAULT 'manual',
+        status            TEXT NOT NULL DEFAULT 'pending',
+        nonce             TEXT,
+        referral_rewarded INTEGER NOT NULL DEFAULT 0,
+        refunded          INTEGER NOT NULL DEFAULT 0,
+        created_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at        TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id),
+        FOREIGN KEY (product_id) REFERENCES products(id)
+      )`);
+    }
+
+    if (!tables.has("referrals")) {
+      await runSafe(`CREATE TABLE IF NOT EXISTS referrals (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        referrer_id      INTEGER NOT NULL,
+        referred_id      INTEGER NOT NULL UNIQUE,
+        signup_bonus     INTEGER NOT NULL DEFAULT 0,
+        total_commission INTEGER NOT NULL DEFAULT 0,
+        created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (referrer_id) REFERENCES users(id),
+        FOREIGN KEY (referred_id) REFERENCES users(id)
+      )`);
+    }
+
+    if (!tables.has("wallet_transactions")) {
+      await runSafe(`CREATE TABLE IF NOT EXISTS wallet_transactions (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id       INTEGER NOT NULL,
+        type          TEXT NOT NULL,
+        amount        INTEGER NOT NULL,
+        balance_after INTEGER NOT NULL DEFAULT 0,
+        ref_id        INTEGER,
+        note          TEXT DEFAULT '',
+        created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id)
+      )`);
+    }
+
+    if (!tables.has("topup_requests")) {
+      await runSafe(`CREATE TABLE IF NOT EXISTS topup_requests (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id         INTEGER NOT NULL,
+        amount          INTEGER NOT NULL,
+        receipt_file_id TEXT DEFAULT '',
+        receipt_text    TEXT DEFAULT '',
+        status          TEXT NOT NULL DEFAULT 'pending',
+        reviewed_by     INTEGER,
+        reviewed_at     TEXT,
+        created_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id)
+      )`);
+    }
+
+    if (!tables.has("user_state")) {
+      await runSafe(`CREATE TABLE IF NOT EXISTS user_state (
+        user_id    INTEGER PRIMARY KEY,
+        state      TEXT NOT NULL,
+        step       INTEGER NOT NULL DEFAULT 0,
+        data       TEXT DEFAULT '{}',
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+      )`);
+    }
+
+    if (!tables.has("settings")) {
+      await runSafe(`CREATE TABLE IF NOT EXISTS settings (
+        key   TEXT PRIMARY KEY,
+        value TEXT
+      )`);
+    }
+
+    if (tables.has("users")) {
+      let addedLangSelected = false;
+      for (const [col, def] of USER_V2_COLUMNS) {
+        if (!userCols.has(col)) {
+          const added = await runSafe(`ALTER TABLE users ADD COLUMN ${col} ${def}`);
+          if (col === "lang_selected" && added) addedLangSelected = true;
+        }
+      }
+      if (addedLangSelected) {
+        await runSafe("UPDATE users SET lang_selected = 1, visit_count = 2 WHERE visit_count = 1");
+      }
+    }
+
+    if (tables.has("orders")) {
+      let addedUpdatedAt = false;
+      for (const [col, def] of ORDER_V2_COLUMNS) {
+        if (!orderCols.has(col)) {
+          const added = await runSafe(`ALTER TABLE orders ADD COLUMN ${col} ${def}`);
+          if (col === "updated_at" && added) addedUpdatedAt = true;
+        }
+      }
+      if (addedUpdatedAt) {
+        await runSafe("UPDATE orders SET updated_at = created_at WHERE updated_at IS NULL");
+      }
+    }
+
+    const indexes = [
+      "CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by)",
+      "CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)",
+      "CREATE INDEX IF NOT EXISTS idx_users_active ON users(is_blocked, is_banned)",
+      "CREATE INDEX IF NOT EXISTS idx_products_active ON products(is_active)",
+      "CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, id DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id DESC)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_nonce ON orders(nonce) WHERE nonce IS NOT NULL",
+      "CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id, id DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_wallet_tx_user ON wallet_transactions(user_id, id DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_topup_status ON topup_requests(status, id DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_topup_user ON topup_requests(user_id, id DESC)",
+    ];
+    for (const sql of indexes) {
+      await runSafe(sql);
+    }
+
+    await runSafe(`INSERT OR IGNORE INTO settings (key, value) VALUES
+      ('shop_name_fa', 'فروشگاه من 🛍️'),
+      ('shop_name_en', 'My Shop 🛍️'),
+      ('currency_fa', 'تومان'),
+      ('currency_en', 'Toman'),
+      ('welcome_fa', ''),
+      ('welcome_en', ''),
+      ('about_fa', ''),
+      ('about_en', ''),
+      ('help_fa', ''),
+      ('help_en', ''),
+      ('support_fa', ''),
+      ('support_en', ''),
+      ('wallet_enabled', '1'),
+      ('manual_order_enabled', '1'),
+      ('payment_card', ''),
+      ('payment_card_holder', ''),
+      ('topup_info_fa', ''),
+      ('topup_info_en', ''),
+      ('min_topup', '10000'),
+      ('topup_presets', '50000,100000,250000,500000'),
+      ('referral_enabled', '1'),
+      ('referral_bonus', '5000'),
+      ('referral_commission_percent', '5'),
+      ('referral_text_fa', ''),
+      ('referral_text_en', ''),
+      ('page_size', '5'),
+      ('maintenance_mode', '0'),
+      ('maintenance_fa', ''),
+      ('maintenance_en', '')`);
+
+    migratedDbs.add(db);
+  })();
+
+  migratingDbs.set(db, task);
+  try {
+    await task;
+  } finally {
+    migratingDbs.delete(db);
+  }
+}
+
 // ---------------- Settings ----------------
 
 export async function loadSettings(env) {
@@ -64,10 +338,30 @@ export async function upsertUser(env, from) {
     )
       .bind(from.id, username, firstName, lastName, defaultLang)
       .first();
-    return row || null;
+    if (row) return row;
+    return env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(from.id).first();
   } catch (e) {
     console.error("upsertUser failed", e);
-    return null;
+    try {
+      const existing = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(from.id).first();
+      if (existing) {
+        await env.DB.prepare(
+          "UPDATE users SET username = ?, first_name = ?, last_name = ?, is_blocked = 0, updated_at = CURRENT_TIMESTAMP, last_seen_at = CURRENT_TIMESTAMP WHERE id = ?"
+        )
+          .bind(username, firstName, lastName, from.id)
+          .run();
+      } else {
+        await env.DB.prepare(
+          "INSERT INTO users (id, username, first_name, last_name, language_code) VALUES (?, ?, ?, ?, ?)"
+        )
+          .bind(from.id, username, firstName, lastName, defaultLang)
+          .run();
+      }
+      return env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(from.id).first();
+    } catch (e2) {
+      console.error("upsertUser fallback failed", e2);
+      return null;
+    }
   }
 }
 
@@ -456,6 +750,7 @@ export async function countWalletTransactions(env, userId) {
 }
 
 export async function createTopupRequest(env, { userId, amount, receiptFileId = "", receiptText = "" }) {
+  if (!env.DB) throw new Error("D1 database (DB) is not bound");
   const { meta } = await env.DB.prepare(
     `INSERT INTO topup_requests (user_id, amount, receipt_file_id, receipt_text, status)
      VALUES (?, ?, ?, ?, 'pending')`
@@ -600,6 +895,7 @@ export async function getProduct(env, id) {
 }
 
 export async function createProduct(env, data) {
+  if (!env.DB) throw new Error("D1 database (DB) is not bound");
   const { meta } = await env.DB.prepare(
     `INSERT INTO products (name_fa, name_en, description_fa, description_en, price, image_url, stock, is_active)
      VALUES (?, ?, ?, ?, ?, ?, ?, 1)`
