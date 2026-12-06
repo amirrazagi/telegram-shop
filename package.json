@@ -1,0 +1,22 @@
+{
+  "name": "telegram-shop-bot",
+  "version": "1.0.0",
+  "description": "Bilingual (FA/EN) Telegram shop bot on Cloudflare Workers + D1 — free hosting",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "tail": "wrangler tail",
+    "db:local": "wrangler d1 execute telegram-shop-bot --local --file=schema.sql",
+    "db:remote": "wrangler d1 execute telegram-shop-bot --remote --file=schema.sql",
+    "set-webhook": "bash scripts/set-webhook.sh"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

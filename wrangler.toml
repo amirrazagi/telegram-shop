@@ -1,0 +1,25 @@
+# Cloudflare Workers configuration — Telegram Shop Bot (Free Tier)
+# Docs: https://developers.cloudflare.com/workers/wrangler/configuration/
+
+name = "telegram-shop-bot"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+workers_dev = true
+
+# --- Cloudflare D1 Database (your database) ---
+# Database ID you provided:
+# a64a906d-5911-4829-a0ee-ed772ca002f6
+[[d1_databases]]
+binding = "DB"
+database_name = "telegram-shop-bot"
+database_id = "a64a906d-5911-4829-a0ee-ed772ca002f6"
+
+# --- Non-secret variables (safe to commit) ---
+# Secrets like BOT_TOKEN must be set in Cloudflare Dashboard:
+# Workers & Pages > telegram-shop-bot > Settings > Variables and Secrets
+# OR locally in .dev.vars (never commit .dev.vars)
+[vars]
+SHOP_NAME_FA = "فروشگاه من 🛍️"
+SHOP_NAME_EN = "My Shop 🛍️"
+# SUPPORT_USERNAME = "your_support_username_without_@"
+# ADMIN_ID is also a secret/variable — set it in Dashboard, not here if you prefer privacy.
