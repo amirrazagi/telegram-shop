@@ -31,6 +31,10 @@ export const texts = {
     no_products: "فعلاً محصولی موجود نیست. بعداً دوباره سر بزنید!",
     product_price: "💰 قیمت: <b>{price} {currency}</b>",
     product_stock: "📦 موجودی: {stock}",
+    product_min_qty_line: "🔢 حداقل تعداد خرید: <b>{min}</b>",
+    product_duration_line: "⏱ مدت زمان استفاده: <b>{days} روز</b>",
+    order_duration_badge: " • ⏱ {days} روز",
+    below_min_qty_toast: "⚠️ حداقل تعداد خرید این محصول {min} عدد است!",
     out_of_stock: "❌ ناموجود",
     order_now: "🛒 خرید / ثبت سفارش",
     product_not_found: "❌ این محصول پیدا نشد یا غیرفعال شده.",
@@ -198,9 +202,13 @@ export const texts = {
       "🇬🇧 نام انگلیسی: {name_en}\n" +
       "💰 قیمت: <b>{price} {currency}</b>\n" +
       "📦 موجودی: <b>{stock}</b>\n" +
+      "🔢 حداقل تعداد خرید: <b>{min_qty}</b>\n" +
+      "⏱ مدت زمان استفاده: <b>{duration_status}</b>\n" +
       "🖼 عکس: {has_image}\n\n" +
       "📝 توضیح فارسی:\n{desc_fa}\n\n" +
       "📝 توضیح انگلیسی:\n{desc_en}",
+    duration_status_on: "✅ روشن ({days} روز)",
+    duration_status_off: "❌ خاموش ({days} روز)",
     active_label: "✅ فعال",
     inactive_label: "🚫 غیرفعال",
     has_image_yes: "دارد ✅",
@@ -211,6 +219,13 @@ export const texts = {
     edit_desc_en: "✏️ توضیح انگلیسی",
     edit_price: "💰 قیمت",
     edit_stock: "📦 موجودی",
+    edit_min_qty: "🔢 حداقل خرید",
+    edit_duration_days: "📅 تنظیم مدت زمان (۱ تا ۳۰ روز)",
+    btn_duration_on: "⏱ مدت زمان: ✅ {days} روز",
+    btn_duration_off: "⏱ مدت زمان: ❌ خاموش",
+    duration_toggled_on: "⏱ مدت زمان استفاده روشن شد ({days} روز)",
+    duration_toggled_off: "⏱ مدت زمان استفاده خاموش شد",
+    duration_days_unit: "{days} روز",
     edit_image: "🖼 عکس",
     toggle_deactivate: "🚫 غیرفعال کردن",
     toggle_activate: "✅ فعال کردن",
@@ -222,6 +237,10 @@ export const texts = {
     edit_field_prompt_text: "✏️ مقدار جدید برای <b>{label}</b> را ارسال کنید:\n(برای خالی کردن «-» و برای لغو /cancel بفرستید)",
     edit_field_prompt_required: "✏️ مقدار جدید برای <b>{label}</b> را ارسال کنید:\n(برای لغو /cancel بفرستید)",
     edit_field_prompt_num: "🔢 عدد جدید برای <b>{label}</b> را ارسال کنید:\n(فقط عدد صحیح غیرمنفی — برای لغو /cancel)",
+    edit_field_prompt_min_qty: "🔢 <b>حداقل تعداد خرید</b> جدید را ارسال کنید (عدد صحیح از 1 تا 9999):\n<i>مثال: 1 (عادی)، 5، 10 — برای لغو /cancel</i>",
+    edit_field_prompt_duration: "⏱ <b>مدت زمان استفاده</b> محصول را انتخاب کنید یا عددی بین <b>۱ تا ۳۰</b> روز بفرستید:\n<i>(با انتخاب عدد، این گزینه خودکار روشن می‌شود — برای لغو /cancel)</i>",
+    invalid_min_qty: "❌ لطفاً یک عدد صحیح بین 1 تا 9999 وارد کنید:",
+    invalid_duration_days: "❌ لطفاً یک عدد صحیح بین 1 تا 30 روز وارد کنید:",
     edit_field_prompt_img: "🖼 عکس جدید محصول را <b>مستقیماً آپلود کنید</b> یا لینک <code>https://...</code> بفرستید:\n(برای حذف عکس «-» و برای لغو /cancel)",
     invalid_number: "❌ لطفاً فقط یک عدد صحیح معتبر وارد کنید:",
     invalid_image: "❌ ورودی نامعتبر است. لطفاً عکس را مستقیم ارسال کنید، یا لینک معتبر <code>https://...</code> یا «-» بفرستید:",
@@ -249,7 +268,7 @@ export const texts = {
       "👤 مشتری: {customer}\n" +
       "🆔 آیدی: <code>{user_id}</code>\n" +
       "📦 محصول: <b>{product}</b>\n" +
-      "🔢 تعداد: {qty}\n" +
+      "🔢 تعداد: {qty}{duration_line}\n" +
       "💰 مبلغ کل: <b>{price} {currency}</b>\n" +
       "💳 روش پرداخت: {method}\n" +
       "📅 تاریخ ثبت: {date}" +
@@ -271,7 +290,7 @@ export const texts = {
     new_order_admin:
       "🔔 <b>سفارش جدید #{id}!</b>\n\n" +
       "👤 مشتری: {customer} (<code>{user_id}</code>)\n" +
-      "📦 محصول: <b>{product}</b> (×{qty})\n" +
+      "📦 محصول: <b>{product}</b> (×{qty}){duration_line}\n" +
       "💰 مبلغ: <b>{price} {currency}</b>\n" +
       "💳 روش: {method} | وضعیت: {status}",
     view_order_btn: "🧾 مشاهده سفارش #{id}",
@@ -428,6 +447,10 @@ export const texts = {
     no_products: "No products available yet. Please check back later!",
     product_price: "💰 Price: <b>{price} {currency}</b>",
     product_stock: "📦 Stock: {stock}",
+    product_min_qty_line: "🔢 Minimum order qty: <b>{min}</b>",
+    product_duration_line: "⏱ Usage duration: <b>{days} day(s)</b>",
+    order_duration_badge: " • ⏱ {days}d",
+    below_min_qty_toast: "⚠️ Minimum order quantity for this product is {min}!",
     out_of_stock: "❌ Out of stock",
     order_now: "🛒 Buy / Order",
     product_not_found: "❌ Product not found or inactive.",
@@ -595,9 +618,13 @@ export const texts = {
       "🇬🇧 Name (EN): {name_en}\n" +
       "💰 Price: <b>{price} {currency}</b>\n" +
       "📦 Stock: <b>{stock}</b>\n" +
+      "🔢 Min order qty: <b>{min_qty}</b>\n" +
+      "⏱ Usage duration: <b>{duration_status}</b>\n" +
       "🖼 Image: {has_image}\n\n" +
       "📝 Description (FA):\n{desc_fa}\n\n" +
       "📝 Description (EN):\n{desc_en}",
+    duration_status_on: "✅ ON ({days} day(s))",
+    duration_status_off: "❌ OFF ({days} day(s))",
     active_label: "✅ Active",
     inactive_label: "🚫 Inactive",
     has_image_yes: "Yes ✅",
@@ -608,6 +635,13 @@ export const texts = {
     edit_desc_en: "✏️ Desc (EN)",
     edit_price: "💰 Price",
     edit_stock: "📦 Stock",
+    edit_min_qty: "🔢 Min Qty",
+    edit_duration_days: "📅 Set Duration (1–30 days)",
+    btn_duration_on: "⏱ Duration: ✅ {days}d",
+    btn_duration_off: "⏱ Duration: ❌ OFF",
+    duration_toggled_on: "⏱ Usage duration enabled ({days} day(s))",
+    duration_toggled_off: "⏱ Usage duration disabled",
+    duration_days_unit: "{days}d",
     edit_image: "🖼 Image",
     toggle_deactivate: "🚫 Deactivate",
     toggle_activate: "✅ Activate",
@@ -619,6 +653,10 @@ export const texts = {
     edit_field_prompt_text: "✏️ Send the new value for <b>{label}</b>:\n(send '-' to clear, /cancel to abort)",
     edit_field_prompt_required: "✏️ Send the new value for <b>{label}</b>:\n(send /cancel to abort)",
     edit_field_prompt_num: "🔢 Send the new non-negative integer for <b>{label}</b>:\n(send /cancel to abort)",
+    edit_field_prompt_min_qty: "🔢 Send the new <b>minimum order quantity</b> (integer from 1 to 9999):\n<i>Example: 1 (normal), 5, 10 — /cancel to abort</i>",
+    edit_field_prompt_duration: "⏱ Pick a <b>usage duration</b> below or send any integer from <b>1 to 30</b> days:\n<i>(selecting a value enables duration automatically — /cancel to abort)</i>",
+    invalid_min_qty: "❌ Please enter a valid integer between 1 and 9999:",
+    invalid_duration_days: "❌ Please enter a valid integer between 1 and 30 days:",
     edit_field_prompt_img: "🖼 <b>Upload a photo directly</b> or send an <code>https://...</code> URL:\n(send '-' to remove, /cancel to abort)",
     invalid_number: "❌ Please enter a valid non-negative integer:",
     invalid_image: "❌ Invalid image. Upload a photo directly, send a valid <code>https://...</code> URL, or '-' to skip:",
@@ -646,7 +684,7 @@ export const texts = {
       "👤 Customer: {customer}\n" +
       "🆔 ID: <code>{user_id}</code>\n" +
       "📦 Product: <b>{product}</b>\n" +
-      "🔢 Quantity: {qty}\n" +
+      "🔢 Quantity: {qty}{duration_line}\n" +
       "💰 Total: <b>{price} {currency}</b>\n" +
       "💳 Method: {method}\n" +
       "📅 Created: {date}" +
@@ -668,7 +706,7 @@ export const texts = {
     new_order_admin:
       "🔔 <b>New Order #{id}!</b>\n\n" +
       "👤 Customer: {customer} (<code>{user_id}</code>)\n" +
-      "📦 Product: <b>{product}</b> (×{qty})\n" +
+      "📦 Product: <b>{product}</b> (×{qty}){duration_line}\n" +
       "💰 Total: <b>{price} {currency}</b>\n" +
       "💳 Method: {method} | Status: {status}",
     view_order_btn: "🧾 View Order #{id}",

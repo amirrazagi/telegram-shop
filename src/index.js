@@ -7,6 +7,7 @@
 
 import { t } from "./i18n.js";
 import {
+  MAX_ORDER_QTY,
   clearState,
   ensureSchema,
   loadSettings,
@@ -284,12 +285,12 @@ export async function handleCallback(env, cb) {
     if (data.startsWith("cfm:")) {
       const parts = data.split(":");
       const pid = parsePositiveId(parts[1]);
-      const qty = parseStrictInt(parts[2], { min: 1, max: 99 });
+      const qty = parseStrictInt(parts[2], { min: 1, max: MAX_ORDER_QTY });
       const methodCode = parts[3];
       const nonce = parts[4] || null;
       if (!pid || !qty || (methodCode !== "w" && methodCode !== "m")) {
         await answerCb();
-        return renderView(env, chatId, sourceMsg, t(lang, "unknown_action"), backKeyboard(lang));
+        return await renderView(env, chatId, sourceMsg, t(lang, "unknown_action"), backKeyboard(lang));
       }
       return await handleConfirmOrder(env, settings, chatId, lang, from, pid, qty, methodCode, nonce, sourceMsg, answerCb);
     }
@@ -313,7 +314,7 @@ export async function handleCallback(env, cb) {
     if (data.startsWith("ord:")) {
       const parts = data.split(":");
       const id = parsePositiveId(parts[1]);
-      const qty = parseStrictInt(parts[2] ?? "1", { min: 1, max: 99 }) ?? 1;
+      const qty = parseStrictInt(parts[2] ?? "1", { min: 1, max: MAX_ORDER_QTY }) ?? 1;
       if (!id) return await showShop(env, settings, chatId, lang, 0, sourceMsg);
       return await showOrderConfirm(env, settings, chatId, lang, userRow, id, qty, sourceMsg);
     }

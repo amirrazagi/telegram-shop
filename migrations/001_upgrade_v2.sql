@@ -15,7 +15,13 @@ ALTER TABLE users ADD COLUMN is_banned INTEGER NOT NULL DEFAULT 0;
 -- Mark pre-existing v1 users as returning users
 UPDATE users SET lang_selected = 1, visit_count = 2 WHERE visit_count = 1;
 
+-- Products additions
+ALTER TABLE products ADD COLUMN min_qty INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE products ADD COLUMN duration_enabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE products ADD COLUMN duration_days INTEGER NOT NULL DEFAULT 30;
+
 -- Orders additions (note: SQLite ALTER TABLE forbids non-constant CURRENT_TIMESTAMP default)
+ALTER TABLE orders ADD COLUMN duration_days INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'manual';
 ALTER TABLE orders ADD COLUMN nonce TEXT;
 ALTER TABLE orders ADD COLUMN referral_rewarded INTEGER NOT NULL DEFAULT 0;

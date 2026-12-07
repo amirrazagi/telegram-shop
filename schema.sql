@@ -33,10 +33,13 @@ CREATE TABLE IF NOT EXISTS products (
   description_fa  TEXT DEFAULT '',
   description_en  TEXT DEFAULT '',
   price           INTEGER NOT NULL DEFAULT 0,   -- in shop currency (e.g. Toman)
-  image_url       TEXT DEFAULT '',              -- https:// URL or Telegram photo file_id
-  stock           INTEGER NOT NULL DEFAULT 9999,
-  is_active       INTEGER NOT NULL DEFAULT 1,
-  created_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  image_url        TEXT DEFAULT '',              -- https:// URL or Telegram photo file_id
+  stock            INTEGER NOT NULL DEFAULT 9999,
+  min_qty          INTEGER NOT NULL DEFAULT 1,   -- minimum purchase quantity (>= 1)
+  duration_enabled INTEGER NOT NULL DEFAULT 0,   -- 1 = show/apply usage duration (1..30 days)
+  duration_days    INTEGER NOT NULL DEFAULT 30,  -- usage duration in days (1..30)
+  is_active        INTEGER NOT NULL DEFAULT 1,
+  created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS orders (
@@ -44,6 +47,7 @@ CREATE TABLE IF NOT EXISTS orders (
   user_id           INTEGER NOT NULL,           -- Telegram user ID
   product_id        INTEGER NOT NULL,
   quantity          INTEGER NOT NULL DEFAULT 1,
+  duration_days     INTEGER NOT NULL DEFAULT 0, -- snapshot of product duration (0 = none, 1..30)
   total_price       INTEGER NOT NULL DEFAULT 0,
   payment_method    TEXT NOT NULL DEFAULT 'manual', -- 'wallet' | 'manual'
   status            TEXT NOT NULL DEFAULT 'pending', -- pending | paid | cancelled

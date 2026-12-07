@@ -1100,5 +1100,104 @@ test("Manual delivery: top-up receipt approve+deliver, direct user send & blocke
   }
 });
 
+test("Product min_qty & toggleable usage duration (1..30 days): validation, clamping, server guard & order snapshot", async () => {
+  const h = createHarness();
+  try {
+    const admin = { id: 100, first_name: "Admin" };
+    const buyer = { id: 501, first_name: "Mina" };
+    await handleMessage(h.env, makeMsg(admin, "/start fa"));
+    await handleMessage(h.env, makeMsg(buyer, "/start fa"));
+
+    // 1) Admin edits min_qty -> rejects 0, accepts Persian digit ۵ (5)
+    await handleCallback(h.env, makeCb(admin, "adm:pe:1:mq"));
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(admin, "0"));
+    assert.match(h.calls.find((c) => c.method === "sendMessage").body.text, /1 تا 9999/);
+    await handleMessage(h.env, makeMsg(admin, "۵"));
+    let p = await h.DB.prepare("SELECT min_qty, duration_enabled, duration_days FROM products WHERE id = 1").first();
+    assert.equal(p.min_qty, 5);
+    assert.equal(p.duration_enabled, 0);
+
+    // 2) Admin configures usage duration via preset (15) -> auto-enables
+    await handleCallback(h.env, makeCb(admin, "adm:pe:1:dd"));
+    await handleCallback(h.env, makeCb(admin, "adm:pdset:1:15"));
+    p = await h.DB.prepare("SELECT duration_enabled, duration_days FROM products WHERE id = 1").first();
+    assert.equal(p.duration_enabled, 1);
+    assert.equal(p.duration_days, 15);
+
+    // 3) Admin edits duration via typed text -> rejects 0 & 31, accepts ۲۱ (21)
+    await handleCallback(h.env, makeCb(admin, "adm:pe:1:dd"));
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(admin, "31"));
+    assert.match(h.calls.find((c) => c.method === "sendMessage").body.text, /1 تا 30/);
+    await handleMessage(h.env, makeMsg(admin, "0"));
+    await handleMessage(h.env, makeMsg(admin, "۲۱"));
+    p = await h.DB.prepare("SELECT duration_enabled, duration_days FROM products WHERE id = 1").first();
+    assert.equal(p.duration_enabled, 1);
+    assert.equal(p.duration_days, 21);
+
+    // 4) Toggle duration OFF then back ON
+    await handleCallback(h.env, makeCb(admin, "adm:pdtog:1"));
+    p = await h.DB.prepare("SELECT duration_enabled FROM products WHERE id = 1").first();
+    assert.equal(p.duration_enabled, 0);
+    await handleCallback(h.env, makeCb(admin, "adm:pdtog:1"));
+    p = await h.DB.prepare("SELECT duration_enabled FROM products WHERE id = 1").first();
+    assert.equal(p.duration_enabled, 1);
+
+    // 5) Buyer views product: shows min_qty=5, duration=21, order button starts at ord:1:5
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "prod:1"));
+    const prodView = h.calls.find((c) => c.method === "editMessageText" || c.method === "sendMessage");
+    assert.match(prodView.body.text, /حداقل تعداد خرید.*5/);
+    assert.match(prodView.body.text, /21 روز/);
+    const prodBtns = prodView.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(prodBtns.includes("ord:1:5"));
+
+    // 6) Buyer requesting qty=2 clamps to 5 in confirm screen, and forged cfm:1:2 is blocked server-side
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "ord:1:2"));
+    const cfmView = h.calls.find((c) => c.method === "editMessageText");
+    assert.match(cfmView.body.text, /تعداد: <b>5<\/b>/);
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "cfm:1:2:m:toolow1"));
+    const alert = h.calls.find((c) => c.method === "answerCallbackQuery");
+    assert.equal(alert.body.show_alert, true);
+    assert.match(alert.body.text, /5/);
+    const orderCount = await h.DB.prepare("SELECT COUNT(*) AS c FROM orders").first();
+    assert.equal(orderCount.c, 0);
+
+    // 7) Valid order at qty=5 snapshots duration_days=21 even if admin later turns duration OFF
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "cfm:1:5:m:validmin5"));
+    const adminNotif = h.calls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === "100");
+    assert.match(adminNotif.body.text, /21 روز/);
+    await handleCallback(h.env, makeCb(admin, "adm:pdtog:1")); // turn OFF now
+    const ord = await h.DB.prepare("SELECT quantity, duration_days FROM orders WHERE id = 1").first();
+    assert.equal(ord.quantity, 5);
+    assert.equal(ord.duration_days, 21);
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "menu:orders"));
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /21 روز/);
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:o:1"));
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /21 روز/);
+
+    // 8) When stock < min_qty (3 < 5), product cannot be ordered
+    await h.DB.prepare("UPDATE products SET stock = 3 WHERE id = 1").run();
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "prod:1"));
+    const oosView = h.calls.find((c) => c.method === "editMessageText" || c.method === "sendMessage");
+    assert.match(oosView.body.text, /ناموجود/);
+    const oosBtns = oosView.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(!oosBtns.some((d) => d.startsWith("ord:")));
+  } finally {
+    h.restore();
+  }
+});
+
+
 
 
