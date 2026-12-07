@@ -1198,6 +1198,138 @@ test("Product min_qty & toggleable usage duration (1..30 days): validation, clam
   }
 });
 
+test("Archive & Reset: moves orders & receipts into dated batch, preserves receipt photos, resets active stats, supports restore", async () => {
+  const h = createHarness();
+  try {
+    const admin = { id: 100, first_name: "Admin" };
+    const buyer = { id: 601, first_name: "Ali", username: "ali_test" };
+    await handleMessage(h.env, makeMsg(admin, "/start fa"));
+    await handleMessage(h.env, makeMsg(buyer, "/start fa"));
+
+    // Create 1 photo top-up (approved) + 1 text-only top-up (pending)
+    await handleCallback(h.env, makeCb(buyer, "wal:amt:200000"));
+    await handleMessage(
+      h.env,
+      makeMsg(buyer, "", {
+        message_id: 31,
+        text: undefined,
+        caption: "Kart 112233",
+        photo: [{ file_id: "RECEIPT_IMG_KEEP_1" }],
+      })
+    );
+    await handleCallback(h.env, makeCb(admin, "adm:tapp:1"));
+
+    await handleCallback(h.env, makeCb(buyer, "wal:amt:50000"));
+    await handleMessage(h.env, makeMsg(buyer, "Tracking 998877", { message_id: 32 }));
+
+    // Create 1 wallet-paid order + 1 pending manual order
+    await handleCallback(h.env, makeCb(buyer, "cfm:1:1:w:arcw1"));
+    await handleCallback(h.env, makeCb(buyer, "cfm:1:1:m:arcm1"));
+
+    const balBefore = (await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 601").first()).wallet_balance;
+
+    // Open archive hub -> confirm reset all -> execute
+    await handleCallback(h.env, makeCb(admin, "adm:arc"));
+    await handleCallback(h.env, makeCb(admin, "adm:arcr:b"));
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:arcrc:b"));
+    const toast = h.calls.find((c) => c.method === "answerCallbackQuery");
+    assert.equal(toast.body.show_alert, true);
+    assert.match(toast.body.text, /2 سفارش/);
+    assert.match(toast.body.text, /2 رسید/);
+
+    // Active lists & counters are now 0
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:ords:a:0"));
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /0 مورد/);
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:tops:a:0"));
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /0 مورد/);
+
+    // Stats show 0 active + archive footer with 1 photo
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:stats"));
+    const statsText = h.calls.find((c) => c.method === "editMessageText").body.text;
+    assert.match(statsText, /• کل: <b>0<\/b>/);
+    assert.match(statsText, /درآمد واقعی \(پرداخت‌شده\): <b>0 تومان<\/b>/);
+    assert.match(statsText, /بایگانی:/);
+    assert.match(statsText, /📸 1/);
+
+    // Wallet balance & buyer's own order history remain intact
+    const balAfter = (await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 601").first()).wallet_balance;
+    assert.equal(balAfter, balBefore);
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "menu:orders"));
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /#1/);
+
+    // Clicking stale approve on archived pending order / topup is safely rejected
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:opay:2"));
+    assert.equal(h.calls.find((c) => c.method === "answerCallbackQuery").body.show_alert, true);
+    assert.equal((await h.DB.prepare("SELECT status FROM orders WHERE id = 2").first()).status, "pending");
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:tapp:2"));
+    assert.equal(h.calls.find((c) => c.method === "answerCallbackQuery").body.show_alert, true);
+    assert.equal((await h.DB.prepare("SELECT status FROM topup_requests WHERE id = 2").first()).status, "pending");
+
+    // Batch list & detail show exact totals
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:arcb:0"));
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /1 دسته/);
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:arcbd:1"));
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /دسته بایگانی #1/);
+
+    // Archived order list & detail
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:arco:1:0"));
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /2 مورد/);
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:ao:1:1:0"));
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /بایگانی‌شده.*#1/);
+
+    // Photo-only archive view lists only receipt #1 and opening it renders the EXACT saved receipt photo!
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:arcp:0"));
+    const photoList = h.calls.find((c) => c.method === "editMessageText");
+    assert.match(photoList.body.text, /1 مورد/);
+    const photoBtns = photoList.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(photoBtns.includes("adm:at:1:p:0"));
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:at:1:p:0"));
+    const photoCall = h.calls.find((c) => c.method === "sendPhoto");
+    assert.ok(photoCall, "Archived receipt must render saved photo via sendPhoto");
+    assert.equal(photoCall.body.photo, "RECEIPT_IMG_KEEP_1");
+    assert.match(photoCall.body.caption, /بایگانی‌شده/);
+
+    // Empty reset alert when nothing active
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:arcr:o"));
+    assert.equal(h.calls.find((c) => c.method === "answerCallbackQuery").body.show_alert, true);
+
+    // Restore batch returns all 2 orders + 2 receipts to active lists
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:arcu:1"));
+    const restToast = h.calls.find((c) => c.method === "answerCallbackQuery");
+    assert.match(restToast.body.text, /2 سفارش/);
+    assert.match(restToast.body.text, /2 رسید/);
+    const batchLeft = await h.DB.prepare("SELECT COUNT(*) AS c FROM archive_batches").first();
+    assert.equal(batchLeft.c, 0);
+
+    // Reset orders only leaves topups active
+    await handleCallback(h.env, makeCb(admin, "adm:arcrc:o"));
+    const actOrd = await h.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE is_archived = 0").first();
+    const actTop = await h.DB.prepare("SELECT COUNT(*) AS c FROM topup_requests WHERE is_archived = 0").first();
+    assert.equal(actOrd.c, 0);
+    assert.equal(actTop.c, 2);
+  } finally {
+    h.restore();
+  }
+});
+
+
 
 
 

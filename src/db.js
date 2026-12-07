@@ -16,6 +16,7 @@ const REQUIRED_TABLES = [
   "referrals",
   "wallet_transactions",
   "topup_requests",
+  "archive_batches",
   "user_state",
   "settings",
 ];
@@ -44,7 +45,16 @@ const ORDER_V2_COLUMNS = [
   ["refunded", "INTEGER NOT NULL DEFAULT 0"],
   ["delivery_count", "INTEGER NOT NULL DEFAULT 0"],
   ["delivered_at", "TEXT"],
+  ["is_archived", "INTEGER NOT NULL DEFAULT 0"],
+  ["archive_batch_id", "INTEGER"],
+  ["archived_at", "TEXT"],
   ["updated_at", "TEXT"],
+];
+
+const TOPUP_V2_COLUMNS = [
+  ["is_archived", "INTEGER NOT NULL DEFAULT 0"],
+  ["archive_batch_id", "INTEGER"],
+  ["archived_at", "TEXT"],
 ];
 
 /**
@@ -60,23 +70,26 @@ export async function ensureSchema(env) {
   if (migratingDbs.has(db)) return migratingDbs.get(db);
 
   const task = (async () => {
-    const [tablesRes, userColsRes, prodColsRes, orderColsRes] = await Promise.all([
+    const [tablesRes, userColsRes, prodColsRes, orderColsRes, topupColsRes] = await Promise.all([
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all(),
       db.prepare("PRAGMA table_info(users)").all().catch(() => ({ results: [] })),
       db.prepare("PRAGMA table_info(products)").all().catch(() => ({ results: [] })),
       db.prepare("PRAGMA table_info(orders)").all().catch(() => ({ results: [] })),
+      db.prepare("PRAGMA table_info(topup_requests)").all().catch(() => ({ results: [] })),
     ]);
 
     const tables = new Set((tablesRes?.results || []).map((r) => r.name));
     const userCols = new Set((userColsRes?.results || []).map((r) => r.name));
     const prodCols = new Set((prodColsRes?.results || []).map((r) => r.name));
     const orderCols = new Set((orderColsRes?.results || []).map((r) => r.name));
+    const topupCols = new Set((topupColsRes?.results || []).map((r) => r.name));
 
     const ready =
       REQUIRED_TABLES.every((name) => tables.has(name)) &&
       USER_V2_COLUMNS.every(([col]) => userCols.has(col)) &&
       PRODUCT_V2_COLUMNS.every(([col]) => prodCols.has(col)) &&
-      ORDER_V2_COLUMNS.every(([col]) => orderCols.has(col));
+      ORDER_V2_COLUMNS.every(([col]) => orderCols.has(col)) &&
+      TOPUP_V2_COLUMNS.every(([col]) => topupCols.has(col));
 
     if (ready) {
       migratedDbs.add(db);
@@ -147,6 +160,9 @@ export async function ensureSchema(env) {
         refunded          INTEGER NOT NULL DEFAULT 0,
         delivery_count    INTEGER NOT NULL DEFAULT 0,
         delivered_at      TEXT,
+        is_archived       INTEGER NOT NULL DEFAULT 0,
+        archive_batch_id  INTEGER,
+        archived_at       TEXT,
         created_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at        TEXT DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id),
@@ -189,10 +205,29 @@ export async function ensureSchema(env) {
         receipt_file_id TEXT DEFAULT '',
         receipt_text    TEXT DEFAULT '',
         status          TEXT NOT NULL DEFAULT 'pending',
-        reviewed_by     INTEGER,
-        reviewed_at     TEXT,
-        created_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        reviewed_by      INTEGER,
+        reviewed_at      TEXT,
+        is_archived      INTEGER NOT NULL DEFAULT 0,
+        archive_batch_id INTEGER,
+        archived_at      TEXT,
+        created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id)
+      )`);
+    }
+
+    if (!tables.has("archive_batches")) {
+      await runSafe(`CREATE TABLE IF NOT EXISTS archive_batches (
+        id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+        scope                 TEXT NOT NULL DEFAULT 'both',
+        orders_count          INTEGER NOT NULL DEFAULT 0,
+        orders_paid_count     INTEGER NOT NULL DEFAULT 0,
+        orders_paid_sum       INTEGER NOT NULL DEFAULT 0,
+        topups_count          INTEGER NOT NULL DEFAULT 0,
+        topups_approved_count INTEGER NOT NULL DEFAULT 0,
+        topups_approved_sum   INTEGER NOT NULL DEFAULT 0,
+        receipt_photos_count  INTEGER NOT NULL DEFAULT 0,
+        created_by            INTEGER,
+        created_at            TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`);
     }
 
@@ -247,6 +282,14 @@ export async function ensureSchema(env) {
       }
     }
 
+    if (tables.has("topup_requests")) {
+      for (const [col, def] of TOPUP_V2_COLUMNS) {
+        if (!topupCols.has(col)) {
+          await runSafe(`ALTER TABLE topup_requests ADD COLUMN ${col} ${def}`);
+        }
+      }
+    }
+
     const indexes = [
       "CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by)",
       "CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)",
@@ -254,9 +297,11 @@ export async function ensureSchema(env) {
       "CREATE INDEX IF NOT EXISTS idx_products_active ON products(is_active)",
       "CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, id DESC)",
       "CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_orders_archive ON orders(is_archived, archive_batch_id, id DESC)",
       "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_nonce ON orders(nonce) WHERE nonce IS NOT NULL",
       "CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id, id DESC)",
       "CREATE INDEX IF NOT EXISTS idx_wallet_tx_user ON wallet_transactions(user_id, id DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_topup_archive ON topup_requests(is_archived, archive_batch_id, id DESC)",
       "CREATE INDEX IF NOT EXISTS idx_topup_status ON topup_requests(status, id DESC)",
       "CREATE INDEX IF NOT EXISTS idx_topup_user ON topup_requests(user_id, id DESC)",
     ];
@@ -825,7 +870,7 @@ export async function listTopupRequests(env, { status = null, limit = 10, offset
       `SELECT t.*, u.first_name, u.username
        FROM topup_requests t
        LEFT JOIN users u ON u.id = t.user_id
-       WHERE t.status = ?
+       WHERE t.status = ? AND COALESCE(t.is_archived, 0) = 0
        ORDER BY t.id DESC LIMIT ? OFFSET ?`
     )
       .bind(status, limit, offset)
@@ -836,6 +881,7 @@ export async function listTopupRequests(env, { status = null, limit = 10, offset
     `SELECT t.*, u.first_name, u.username
      FROM topup_requests t
      LEFT JOIN users u ON u.id = t.user_id
+     WHERE COALESCE(t.is_archived, 0) = 0
      ORDER BY t.id DESC LIMIT ? OFFSET ?`
   )
     .bind(limit, offset)
@@ -846,12 +892,14 @@ export async function listTopupRequests(env, { status = null, limit = 10, offset
 export async function countTopupRequests(env, status = null) {
   if (!env.DB) return 0;
   if (status) {
-    const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM topup_requests WHERE status = ?")
+    const row = await env.DB.prepare(
+      "SELECT COUNT(*) AS c FROM topup_requests WHERE status = ? AND COALESCE(is_archived, 0) = 0"
+    )
       .bind(status)
       .first();
     return row?.c || 0;
   }
-  const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM topup_requests").first();
+  const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM topup_requests WHERE COALESCE(is_archived, 0) = 0").first();
   return row?.c || 0;
 }
 
@@ -864,7 +912,7 @@ export async function reviewTopupRequest(env, topupId, adminId, approve) {
   const claimed = await env.DB.prepare(
     `UPDATE topup_requests
      SET status = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND status = 'pending'
+     WHERE id = ? AND status = 'pending' AND COALESCE(is_archived, 0) = 0
      RETURNING *`
   )
     .bind(nextStatus, adminId, topupId)
@@ -1164,7 +1212,7 @@ export async function listOrders(env, { status = null, limit = 10, offset = 0 } 
        FROM orders o
        LEFT JOIN products p ON p.id = o.product_id
        LEFT JOIN users u ON u.id = o.user_id
-       WHERE o.status = ?
+       WHERE o.status = ? AND COALESCE(o.is_archived, 0) = 0
        ORDER BY o.id DESC LIMIT ? OFFSET ?`
     )
       .bind(status, limit, offset)
@@ -1176,6 +1224,7 @@ export async function listOrders(env, { status = null, limit = 10, offset = 0 } 
      FROM orders o
      LEFT JOIN products p ON p.id = o.product_id
      LEFT JOIN users u ON u.id = o.user_id
+     WHERE COALESCE(o.is_archived, 0) = 0
      ORDER BY o.id DESC LIMIT ? OFFSET ?`
   )
     .bind(limit, offset)
@@ -1186,12 +1235,14 @@ export async function listOrders(env, { status = null, limit = 10, offset = 0 } 
 export async function countOrders(env, status = null) {
   if (!env.DB) return 0;
   if (status) {
-    const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE status = ?")
+    const row = await env.DB.prepare(
+      "SELECT COUNT(*) AS c FROM orders WHERE status = ? AND COALESCE(is_archived, 0) = 0"
+    )
       .bind(status)
       .first();
     return row?.c || 0;
   }
-  const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM orders").first();
+  const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE COALESCE(is_archived, 0) = 0").first();
   return row?.c || 0;
 }
 
@@ -1200,7 +1251,7 @@ export async function approveOrder(env, orderId) {
   const updated = await env.DB.prepare(
     `UPDATE orders
      SET status = 'paid', updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND status = 'pending'
+     WHERE id = ? AND status = 'pending' AND COALESCE(is_archived, 0) = 0
      RETURNING *`
   )
     .bind(orderId)
@@ -1227,7 +1278,7 @@ export async function recordOrderDelivery(env, orderId) {
 export async function cancelOrder(env, orderId, { refundWallet = false } = {}) {
   if (!env.DB) return { ok: false, reason: "no_db" };
   const prev = await getOrder(env, orderId);
-  if (!prev || prev.status === "cancelled") {
+  if (!prev || prev.status === "cancelled" || Number(prev.is_archived) === 1) {
     return { ok: false, reason: "invalid_status" };
   }
 
@@ -1274,8 +1325,8 @@ export async function cancelOrder(env, orderId, { refundWallet = false } = {}) {
 export async function getAdminCounters(env) {
   if (!env.DB) return { pendingOrders: 0, pendingTopups: 0 };
   const [o, t] = await Promise.all([
-    env.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE status = 'pending'").first(),
-    env.DB.prepare("SELECT COUNT(*) AS c FROM topup_requests WHERE status = 'pending'").first(),
+    env.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE status = 'pending' AND COALESCE(is_archived, 0) = 0").first(),
+    env.DB.prepare("SELECT COUNT(*) AS c FROM topup_requests WHERE status = 'pending' AND COALESCE(is_archived, 0) = 0").first(),
   ]);
   return { pendingOrders: o?.c || 0, pendingTopups: t?.c || 0 };
 }
@@ -1289,9 +1340,10 @@ export async function getFullStats(env) {
       revenuePaid: 0, revenuePending: 0,
       pendingTopups: 0, pendingTopupsSum: 0,
       referralsCount: 0, referralsPaid: 0,
+      archivedOrders: 0, archivedRevenue: 0, archivedTopups: 0, archivedPhotos: 0,
     };
   }
-  const [u, p, o, top, ref] = await Promise.all([
+  const [u, p, o, top, ref, ao, at] = await Promise.all([
     env.DB.prepare(
       `SELECT COUNT(*) AS total,
               SUM(CASE WHEN created_at >= datetime('now', '-7 days') THEN 1 ELSE 0 END) AS last7d,
@@ -1312,15 +1364,25 @@ export async function getFullStats(env) {
               SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,
               COALESCE(SUM(CASE WHEN status = 'paid' THEN total_price ELSE 0 END), 0) AS rev_paid,
               COALESCE(SUM(CASE WHEN status = 'pending' THEN total_price ELSE 0 END), 0) AS rev_pending
-       FROM orders`
+       FROM orders WHERE COALESCE(is_archived, 0) = 0`
     ).first(),
     env.DB.prepare(
       `SELECT COUNT(*) AS c, COALESCE(SUM(amount), 0) AS s
-       FROM topup_requests WHERE status = 'pending'`
+       FROM topup_requests WHERE status = 'pending' AND COALESCE(is_archived, 0) = 0`
     ).first(),
     env.DB.prepare(
       `SELECT COUNT(*) AS c, COALESCE(SUM(signup_bonus + total_commission), 0) AS s
        FROM referrals`
+    ).first(),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS total,
+              COALESCE(SUM(CASE WHEN status = 'paid' THEN total_price ELSE 0 END), 0) AS rev_paid
+       FROM orders WHERE COALESCE(is_archived, 0) = 1`
+    ).first(),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN receipt_file_id IS NOT NULL AND receipt_file_id != '' THEN 1 ELSE 0 END) AS photos
+       FROM topup_requests WHERE COALESCE(is_archived, 0) = 1`
     ).first(),
   ]);
 
@@ -1342,7 +1404,311 @@ export async function getFullStats(env) {
     pendingTopupsSum: top?.s || 0,
     referralsCount: ref?.c || 0,
     referralsPaid: ref?.s || 0,
+    archivedOrders: ao?.total || 0,
+    archivedRevenue: ao?.rev_paid || 0,
+    archivedTopups: at?.total || 0,
+    archivedPhotos: at?.photos || 0,
   };
+}
+
+// ---------------- Archive & Reset (Orders & Receipts) ----------------
+
+export async function getArchiveSummary(env) {
+  if (!env.DB) {
+    return {
+      activeOrders: 0, activeTopups: 0, activePhotos: 0,
+      archivedOrders: 0, archivedPaidSum: 0,
+      archivedTopups: 0, archivedApprovedSum: 0, archivedPhotos: 0,
+      batchesCount: 0,
+    };
+  }
+  const [ao, at, b] = await Promise.all([
+    env.DB.prepare(
+      `SELECT SUM(CASE WHEN COALESCE(is_archived, 0) = 0 THEN 1 ELSE 0 END) AS act,
+              SUM(CASE WHEN COALESCE(is_archived, 0) = 1 THEN 1 ELSE 0 END) AS arc,
+              COALESCE(SUM(CASE WHEN COALESCE(is_archived, 0) = 1 AND status = 'paid' THEN total_price ELSE 0 END), 0) AS arc_sum
+       FROM orders`
+    ).first(),
+    env.DB.prepare(
+      `SELECT SUM(CASE WHEN COALESCE(is_archived, 0) = 0 THEN 1 ELSE 0 END) AS act,
+              SUM(CASE WHEN COALESCE(is_archived, 0) = 0 AND receipt_file_id IS NOT NULL AND receipt_file_id != '' THEN 1 ELSE 0 END) AS act_photos,
+              SUM(CASE WHEN COALESCE(is_archived, 0) = 1 THEN 1 ELSE 0 END) AS arc,
+              COALESCE(SUM(CASE WHEN COALESCE(is_archived, 0) = 1 AND status = 'approved' THEN amount ELSE 0 END), 0) AS arc_sum,
+              SUM(CASE WHEN COALESCE(is_archived, 0) = 1 AND receipt_file_id IS NOT NULL AND receipt_file_id != '' THEN 1 ELSE 0 END) AS arc_photos
+       FROM topup_requests`
+    ).first(),
+    env.DB.prepare("SELECT COUNT(*) AS c FROM archive_batches").first(),
+  ]);
+  return {
+    activeOrders: ao?.act || 0,
+    activeTopups: at?.act || 0,
+    activePhotos: at?.act_photos || 0,
+    archivedOrders: ao?.arc || 0,
+    archivedPaidSum: ao?.arc_sum || 0,
+    archivedTopups: at?.arc || 0,
+    archivedApprovedSum: at?.arc_sum || 0,
+    archivedPhotos: at?.arc_photos || 0,
+    batchesCount: b?.c || 0,
+  };
+}
+
+/**
+ * Moves active orders and/or top-up receipts into a dated archive batch without deleting rows or receipt photos.
+ * scope: 'both' | 'orders' | 'topups'
+ */
+export async function archiveRecords(env, { scope = "both", adminId = null } = {}) {
+  if (!env.DB) return { ok: false, reason: "no_db" };
+  const doOrders = scope === "both" || scope === "orders";
+  const doTopups = scope === "both" || scope === "topups";
+  const safeScope = doOrders && doTopups ? "both" : doOrders ? "orders" : "topups";
+
+  const [oSnap, tSnap] = await Promise.all([
+    doOrders
+      ? env.DB.prepare(
+          `SELECT COUNT(*) AS c,
+                  SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paid_c,
+                  COALESCE(SUM(CASE WHEN status = 'paid' THEN total_price ELSE 0 END), 0) AS paid_sum
+           FROM orders WHERE COALESCE(is_archived, 0) = 0`
+        ).first()
+      : Promise.resolve({ c: 0, paid_c: 0, paid_sum: 0 }),
+    doTopups
+      ? env.DB.prepare(
+          `SELECT COUNT(*) AS c,
+                  SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS app_c,
+                  COALESCE(SUM(CASE WHEN status = 'approved' THEN amount ELSE 0 END), 0) AS app_sum,
+                  SUM(CASE WHEN receipt_file_id IS NOT NULL AND receipt_file_id != '' THEN 1 ELSE 0 END) AS photos
+           FROM topup_requests WHERE COALESCE(is_archived, 0) = 0`
+        ).first()
+      : Promise.resolve({ c: 0, app_c: 0, app_sum: 0, photos: 0 }),
+  ]);
+
+  const ordersCount = oSnap?.c || 0;
+  const topupsCount = tSnap?.c || 0;
+  if (ordersCount === 0 && topupsCount === 0) {
+    return { ok: false, reason: "nothing_to_archive" };
+  }
+
+  const ins = await env.DB.prepare(
+    `INSERT INTO archive_batches
+       (scope, orders_count, orders_paid_count, orders_paid_sum, topups_count, topups_approved_count, topups_approved_sum, receipt_photos_count, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      safeScope,
+      ordersCount,
+      oSnap?.paid_c || 0,
+      oSnap?.paid_sum || 0,
+      topupsCount,
+      tSnap?.app_c || 0,
+      tSnap?.app_sum || 0,
+      tSnap?.photos || 0,
+      adminId ?? null
+    )
+    .run();
+  const batchId = ins?.meta?.last_row_id;
+
+  let actualOrders = 0;
+  let actualTopups = 0;
+  if (doOrders && ordersCount > 0) {
+    const r = await env.DB.prepare(
+      `UPDATE orders
+       SET is_archived = 1, archive_batch_id = ?, archived_at = CURRENT_TIMESTAMP
+       WHERE COALESCE(is_archived, 0) = 0`
+    )
+      .bind(batchId)
+      .run();
+    actualOrders = r?.meta?.changes || 0;
+  }
+  if (doTopups && topupsCount > 0) {
+    const r = await env.DB.prepare(
+      `UPDATE topup_requests
+       SET is_archived = 1, archive_batch_id = ?, archived_at = CURRENT_TIMESTAMP
+       WHERE COALESCE(is_archived, 0) = 0`
+    )
+      .bind(batchId)
+      .run();
+    actualTopups = r?.meta?.changes || 0;
+  }
+
+  if (actualOrders === 0 && actualTopups === 0) {
+    await env.DB.prepare("DELETE FROM archive_batches WHERE id = ?").bind(batchId).run();
+    return { ok: false, reason: "nothing_to_archive" };
+  }
+
+  // Re-sync exact totals from assigned rows (handles any concurrent insert cleanly)
+  const [oExact, tExact] = await Promise.all([
+    env.DB.prepare(
+      `SELECT COUNT(*) AS c,
+              SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paid_c,
+              COALESCE(SUM(CASE WHEN status = 'paid' THEN total_price ELSE 0 END), 0) AS paid_sum
+       FROM orders WHERE archive_batch_id = ?`
+    )
+      .bind(batchId)
+      .first(),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS c,
+              SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS app_c,
+              COALESCE(SUM(CASE WHEN status = 'approved' THEN amount ELSE 0 END), 0) AS app_sum,
+              SUM(CASE WHEN receipt_file_id IS NOT NULL AND receipt_file_id != '' THEN 1 ELSE 0 END) AS photos
+       FROM topup_requests WHERE archive_batch_id = ?`
+    )
+      .bind(batchId)
+      .first(),
+  ]);
+
+  await env.DB.prepare(
+    `UPDATE archive_batches
+     SET orders_count = ?, orders_paid_count = ?, orders_paid_sum = ?,
+         topups_count = ?, topups_approved_count = ?, topups_approved_sum = ?,
+         receipt_photos_count = ?
+     WHERE id = ?`
+  )
+    .bind(
+      oExact?.c || 0,
+      oExact?.paid_c || 0,
+      oExact?.paid_sum || 0,
+      tExact?.c || 0,
+      tExact?.app_c || 0,
+      tExact?.app_sum || 0,
+      tExact?.photos || 0,
+      batchId
+    )
+    .run();
+
+  return {
+    ok: true,
+    batchId,
+    ordersCount: oExact?.c || 0,
+    topupsCount: tExact?.c || 0,
+    photosCount: tExact?.photos || 0,
+  };
+}
+
+export async function listArchiveBatches(env, { limit = 6, offset = 0 } = {}) {
+  if (!env.DB) return [];
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM archive_batches ORDER BY id DESC LIMIT ? OFFSET ?"
+  )
+    .bind(limit, offset)
+    .all();
+  return results || [];
+}
+
+export async function countArchiveBatches(env) {
+  if (!env.DB) return 0;
+  const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM archive_batches").first();
+  return row?.c || 0;
+}
+
+export async function getArchiveBatch(env, batchId) {
+  if (!env.DB || !batchId) return null;
+  return env.DB.prepare("SELECT * FROM archive_batches WHERE id = ?").bind(batchId).first();
+}
+
+export async function restoreArchiveBatch(env, batchId) {
+  if (!env.DB || !batchId) return { ok: false };
+  const batch = await getArchiveBatch(env, batchId);
+  if (!batch) return { ok: false, reason: "not_found" };
+  const [oRes, tRes] = await Promise.all([
+    env.DB.prepare(
+      "UPDATE orders SET is_archived = 0, archive_batch_id = NULL, archived_at = NULL WHERE archive_batch_id = ?"
+    )
+      .bind(batchId)
+      .run(),
+    env.DB.prepare(
+      "UPDATE topup_requests SET is_archived = 0, archive_batch_id = NULL, archived_at = NULL WHERE archive_batch_id = ?"
+    )
+      .bind(batchId)
+      .run(),
+  ]);
+  await env.DB.prepare("DELETE FROM archive_batches WHERE id = ?").bind(batchId).run();
+  return { ok: true, ordersRestored: oRes?.meta?.changes || 0, topupsRestored: tRes?.meta?.changes || 0 };
+}
+
+export async function listArchivedOrders(env, { batchId = 0, limit = 6, offset = 0 } = {}) {
+  if (!env.DB) return [];
+  if (batchId > 0) {
+    const { results } = await env.DB.prepare(
+      `SELECT o.*, p.name_fa, p.name_en, u.first_name, u.username
+       FROM orders o
+       LEFT JOIN products p ON p.id = o.product_id
+       LEFT JOIN users u ON u.id = o.user_id
+       WHERE COALESCE(o.is_archived, 0) = 1 AND o.archive_batch_id = ?
+       ORDER BY o.id DESC LIMIT ? OFFSET ?`
+    )
+      .bind(batchId, limit, offset)
+      .all();
+    return results || [];
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT o.*, p.name_fa, p.name_en, u.first_name, u.username
+     FROM orders o
+     LEFT JOIN products p ON p.id = o.product_id
+     LEFT JOIN users u ON u.id = o.user_id
+     WHERE COALESCE(o.is_archived, 0) = 1
+     ORDER BY o.id DESC LIMIT ? OFFSET ?`
+  )
+    .bind(limit, offset)
+    .all();
+  return results || [];
+}
+
+export async function countArchivedOrders(env, { batchId = 0 } = {}) {
+  if (!env.DB) return 0;
+  if (batchId > 0) {
+    const row = await env.DB.prepare(
+      "SELECT COUNT(*) AS c FROM orders WHERE COALESCE(is_archived, 0) = 1 AND archive_batch_id = ?"
+    )
+      .bind(batchId)
+      .first();
+    return row?.c || 0;
+  }
+  const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE COALESCE(is_archived, 0) = 1").first();
+  return row?.c || 0;
+}
+
+export async function listArchivedTopups(env, { batchId = 0, photosOnly = false, limit = 6, offset = 0 } = {}) {
+  if (!env.DB) return [];
+  const photoCond = photosOnly ? " AND t.receipt_file_id IS NOT NULL AND t.receipt_file_id != ''" : "";
+  if (batchId > 0) {
+    const { results } = await env.DB.prepare(
+      `SELECT t.*, u.first_name, u.username
+       FROM topup_requests t
+       LEFT JOIN users u ON u.id = t.user_id
+       WHERE COALESCE(t.is_archived, 0) = 1 AND t.archive_batch_id = ?${photoCond}
+       ORDER BY t.id DESC LIMIT ? OFFSET ?`
+    )
+      .bind(batchId, limit, offset)
+      .all();
+    return results || [];
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT t.*, u.first_name, u.username
+     FROM topup_requests t
+     LEFT JOIN users u ON u.id = t.user_id
+     WHERE COALESCE(t.is_archived, 0) = 1${photoCond}
+     ORDER BY t.id DESC LIMIT ? OFFSET ?`
+  )
+    .bind(limit, offset)
+    .all();
+  return results || [];
+}
+
+export async function countArchivedTopups(env, { batchId = 0, photosOnly = false } = {}) {
+  if (!env.DB) return 0;
+  const photoCond = photosOnly ? " AND receipt_file_id IS NOT NULL AND receipt_file_id != ''" : "";
+  if (batchId > 0) {
+    const row = await env.DB.prepare(
+      `SELECT COUNT(*) AS c FROM topup_requests WHERE COALESCE(is_archived, 0) = 1 AND archive_batch_id = ?${photoCond}`
+    )
+      .bind(batchId)
+      .first();
+    return row?.c || 0;
+  }
+  const row = await env.DB.prepare(
+    `SELECT COUNT(*) AS c FROM topup_requests WHERE COALESCE(is_archived, 0) = 1${photoCond}`
+  ).first();
+  return row?.c || 0;
 }
 
 // ---------------- Multi-step state ----------------

@@ -68,6 +68,7 @@ export function adminMenuKeyboard(lang, counters = { pendingOrders: 0, pendingTo
     ],
     [{ text: t(lang, "admin_orders", { pending: counters.pendingOrders }), callback_data: "adm:ords:a:0" }],
     [{ text: t(lang, "admin_topups", { pending: counters.pendingTopups }), callback_data: "adm:tops:p:0" }],
+    [{ text: t(lang, "admin_archive_btn"), callback_data: "adm:arc" }],
     [{ text: t(lang, "admin_users"), callback_data: "adm:usrs:0" }],
     [
       { text: t(lang, "admin_settings"), callback_data: "adm:set" },
