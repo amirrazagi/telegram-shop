@@ -6,9 +6,13 @@ import {
   MAX_ORDER_QTY,
   adjustWallet,
   approveOrder,
+  archiveRecords,
   awardReferralCommission,
   cancelOrder,
   clearState,
+  countArchiveBatches,
+  countArchivedOrders,
+  countArchivedTopups,
   countBroadcastTargets,
   countOrders,
   countProducts,
@@ -19,6 +23,8 @@ import {
   deleteProductSafe,
   fetchBroadcastBatch,
   getAdminCounters,
+  getArchiveBatch,
+  getArchiveSummary,
   getFullStats,
   getOrder,
   getProduct,
@@ -26,12 +32,16 @@ import {
   getTopupRequest,
   getUser,
   getUserProfileStats,
+  listArchiveBatches,
+  listArchivedOrders,
+  listArchivedTopups,
   listOrders,
   listProducts,
   listTopupRequests,
   listUsers,
   listWalletTransactions,
   recordOrderDelivery,
+  restoreArchiveBatch,
   reviewTopupRequest,
   searchUsers,
   setProductDurationDays,
@@ -153,13 +163,24 @@ export async function showAdminStats(env, settings, chatId, lang, sourceMsg = nu
     referrals_paid: fmtPrice(s.referralsPaid),
     currency: cur,
   });
+  const archiveFooter =
+    s.archivedOrders > 0 || s.archivedTopups > 0
+      ? t(lang, "stats_archive_footer", {
+          orders: fmtPrice(s.archivedOrders),
+          revenue: fmtPrice(s.archivedRevenue),
+          topups: fmtPrice(s.archivedTopups),
+          photos: fmtPrice(s.archivedPhotos),
+          currency: cur,
+        })
+      : "";
   return renderView(
     env,
     chatId,
     sourceMsg,
-    text,
+    text + archiveFooter,
     kb([
       [{ text: "🔄", callback_data: "adm:stats" }],
+      [{ text: t(lang, "admin_archive_btn"), callback_data: "adm:arc" }],
       [{ text: t(lang, "back"), callback_data: "menu:admin" }],
     ])
   );
@@ -357,8 +378,27 @@ async function showAdminOrderDetail(env, settings, chatId, lang, orderId, source
     refund_line: o.refunded ? t(lang, "order_refunded_line") : "",
   });
 
+  const isArchived = Number(o.is_archived) === 1;
+  const archiveBanner = isArchived
+    ? t(lang, "archive_item_banner", {
+        batch: o.archive_batch_id || "—",
+        date: formatShortDate(o.archived_at || o.updated_at),
+      })
+    : "";
   const rows = [];
-  if (o.status === "pending") {
+  if (isArchived) {
+    if (o.status === "paid") {
+      rows.push([
+        {
+          text: t(lang, delivCount > 0 ? "btn_deliver_more" : "btn_deliver_order"),
+          callback_data: `adm:odel:${o.id}`,
+        },
+      ]);
+    }
+    if (o.archive_batch_id) {
+      rows.push([{ text: `📁 #${o.archive_batch_id}`, callback_data: `adm:arcbd:${o.archive_batch_id}` }]);
+    }
+  } else if (o.status === "pending") {
     rows.push([{ text: t(lang, "btn_approve_and_deliver"), callback_data: `adm:opayd:${o.id}` }]);
     rows.push([{ text: t(lang, "btn_approve_order"), callback_data: `adm:opay:${o.id}` }]);
     rows.push([{ text: t(lang, "btn_cancel_order"), callback_data: `adm:ocan:${o.id}` }]);
@@ -376,10 +416,10 @@ async function showAdminOrderDetail(env, settings, chatId, lang, orderId, source
   }
   rows.push([
     { text: "👤", callback_data: `adm:u:${o.user_id}` },
-    { text: t(lang, "back"), callback_data: "adm:ords:a:0" },
+    { text: t(lang, "back"), callback_data: isArchived ? "adm:arco:0:0" : "adm:ords:a:0" },
   ]);
 
-  return renderView(env, chatId, sourceMsg, text, kb(rows));
+  return renderView(env, chatId, sourceMsg, archiveBanner + text, kb(rows));
 }
 
 // ---------------- Top-Up Requests ----------------
@@ -458,8 +498,23 @@ async function showAdminTopupDetail(env, settings, chatId, lang, topupId, source
     date: formatShortDate(req.created_at),
   });
 
+  const isArchived = Number(req.is_archived) === 1;
+  const archiveBanner = isArchived
+    ? t(lang, "archive_item_banner", {
+        batch: req.archive_batch_id || "—",
+        date: formatShortDate(req.archived_at || req.created_at),
+      })
+    : "";
+  const fullText = archiveBanner + text;
   const rows = [];
-  if (req.status === "pending") {
+  if (isArchived) {
+    if (req.status === "approved") {
+      rows.push([{ text: t(lang, "btn_send_user_file"), callback_data: `adm:usend:${req.user_id}:t:${req.id}` }]);
+    }
+    if (req.archive_batch_id) {
+      rows.push([{ text: `📁 #${req.archive_batch_id}`, callback_data: `adm:arcbd:${req.archive_batch_id}` }]);
+    }
+  } else if (req.status === "pending") {
     rows.push([{ text: t(lang, "btn_approve_topup_deliver"), callback_data: `adm:tappd:${req.id}` }]);
     rows.push([
       { text: t(lang, "btn_approve_topup"), callback_data: `adm:tapp:${req.id}` },
@@ -470,13 +525,333 @@ async function showAdminTopupDetail(env, settings, chatId, lang, topupId, source
   }
   rows.push([
     { text: "👤", callback_data: `adm:u:${req.user_id}` },
-    { text: t(lang, "back"), callback_data: "adm:tops:p:0" },
+    { text: t(lang, "back"), callback_data: isArchived ? "adm:arct:0:0" : "adm:tops:p:0" },
   ]);
 
   if (req.receipt_file_id) {
-    return renderPhotoView(env, chatId, sourceMsg, req.receipt_file_id, text, text, kb(rows));
+    const caption = fullText.length <= 1020 ? fullText : archiveBanner + t(lang, "admin_topup_detail", {
+      id: req.id,
+      status: t(lang, `topup_status_${req.status || "pending"}`),
+      customer: userLink(req.user_id, req.first_name, req.username),
+      user_id: req.user_id,
+      amount: fmtPrice(req.amount),
+      currency: cur,
+      receipt: req.receipt_text ? esc(truncate(req.receipt_text, 180)) : "📸",
+      date: formatShortDate(req.created_at),
+    });
+    return renderPhotoView(env, chatId, sourceMsg, req.receipt_file_id, caption, fullText, kb(rows));
   }
+  return renderView(env, chatId, sourceMsg, fullText, kb(rows));
+}
+
+// ---------------- Archive & Reset ----------------
+
+const ARCHIVE_SCOPES = {
+  b: { scope: "both", labelKey: "archive_scope_both" },
+  o: { scope: "orders", labelKey: "archive_scope_orders" },
+  t: { scope: "topups", labelKey: "archive_scope_topups" },
+};
+
+function archiveScopeLabel(lang, scope) {
+  if (scope === "orders") return t(lang, "archive_scope_orders");
+  if (scope === "topups") return t(lang, "archive_scope_topups");
+  return t(lang, "archive_scope_both");
+}
+
+async function showArchiveHub(env, settings, chatId, lang, sourceMsg = null) {
+  const s = await getArchiveSummary(env);
+  const cur = esc(currencyLabel(settings, lang));
+  const text = t(lang, "archive_hub_text", {
+    act_orders: fmtPrice(s.activeOrders),
+    act_topups: fmtPrice(s.activeTopups),
+    act_photos: fmtPrice(s.activePhotos),
+    batches: fmtPrice(s.batchesCount),
+    arc_orders: fmtPrice(s.archivedOrders),
+    arc_ord_sum: fmtPrice(s.archivedPaidSum),
+    arc_topups: fmtPrice(s.archivedTopups),
+    arc_top_sum: fmtPrice(s.archivedApprovedSum),
+    arc_photos: fmtPrice(s.archivedPhotos),
+    currency: cur,
+  });
+
+  const rows = [
+    [{ text: t(lang, "archive_reset_both_btn"), callback_data: "adm:arcr:b" }],
+    [
+      { text: t(lang, "archive_reset_orders_btn"), callback_data: "adm:arcr:o" },
+      { text: t(lang, "archive_reset_topups_btn"), callback_data: "adm:arcr:t" },
+    ],
+    [{ text: t(lang, "archive_batches_btn", { count: fmtPrice(s.batchesCount) }), callback_data: "adm:arcb:0" }],
+    [
+      { text: t(lang, "archive_all_orders_btn", { count: fmtPrice(s.archivedOrders) }), callback_data: "adm:arco:0:0" },
+      { text: t(lang, "archive_all_topups_btn", { count: fmtPrice(s.archivedTopups) }), callback_data: "adm:arct:0:0" },
+    ],
+    [{ text: t(lang, "archive_photos_btn", { count: fmtPrice(s.archivedPhotos) }), callback_data: "adm:arcp:0" }],
+    [{ text: t(lang, "back"), callback_data: "menu:admin" }],
+  ];
   return renderView(env, chatId, sourceMsg, text, kb(rows));
+}
+
+async function showArchiveConfirm(env, chatId, lang, scopeCode, sourceMsg = null) {
+  const spec = ARCHIVE_SCOPES[scopeCode] || ARCHIVE_SCOPES.b;
+  const s = await getArchiveSummary(env);
+  const lines = [];
+  if (spec.scope === "both" || spec.scope === "orders") {
+    lines.push(`• 📦 <b>${fmtPrice(s.activeOrders)}</b>`);
+  }
+  if (spec.scope === "both" || spec.scope === "topups") {
+    lines.push(`• 💳 <b>${fmtPrice(s.activeTopups)}</b> (📸 <b>${fmtPrice(s.activePhotos)}</b>)`);
+  }
+  const text = t(lang, "archive_confirm_text", {
+    scope: t(lang, spec.labelKey),
+    summary: lines.join("\n"),
+  });
+  return renderView(
+    env,
+    chatId,
+    sourceMsg,
+    text,
+    kb([
+      [{ text: t(lang, "archive_confirm_btn"), callback_data: `adm:arcrc:${scopeCode}` }],
+      [{ text: t(lang, "cancel"), callback_data: "adm:arc" }],
+    ])
+  );
+}
+
+async function showArchiveBatches(env, settings, chatId, lang, page = 0, sourceMsg = null) {
+  const pageSize = Math.max(getPageSize(settings), 6);
+  const total = await countArchiveBatches(env);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const batches = await listArchiveBatches(env, { limit: pageSize, offset: safePage * pageSize });
+
+  const rows = [];
+  if (!batches.length) {
+    rows.push([{ text: t(lang, "back"), callback_data: "adm:arc" }]);
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      `${t(lang, "archive_batches_title", { total })}\n\n${t(lang, "archive_batches_empty")}`,
+      kb(rows)
+    );
+  }
+
+  for (const b of batches) {
+    const photoTag = b.receipt_photos_count > 0 ? ` 📸${b.receipt_photos_count}` : "";
+    rows.push([
+      {
+        text: `📁 #${b.id} • ${formatShortDate(b.created_at)} — 📦${b.orders_count} | 💳${b.topups_count}${photoTag}`,
+        callback_data: `adm:arcbd:${b.id}`,
+      },
+    ]);
+  }
+  const nav = paginationRow(safePage, totalPages, "adm:arcb:");
+  if (nav) rows.push(nav);
+  rows.push([{ text: t(lang, "back"), callback_data: "adm:arc" }]);
+  return renderView(env, chatId, sourceMsg, t(lang, "archive_batches_title", { total }), kb(rows));
+}
+
+async function showArchiveBatchDetail(env, settings, chatId, lang, batchId, sourceMsg = null) {
+  const b = await getArchiveBatch(env, batchId);
+  if (!b) return showArchiveBatches(env, settings, chatId, lang, 0, sourceMsg);
+  const cur = esc(currencyLabel(settings, lang));
+  const text = t(lang, "archive_batch_detail", {
+    id: b.id,
+    date: formatShortDate(b.created_at),
+    scope: archiveScopeLabel(lang, b.scope),
+    orders: fmtPrice(b.orders_count),
+    paid_c: fmtPrice(b.orders_paid_count),
+    paid_sum: fmtPrice(b.orders_paid_sum),
+    topups: fmtPrice(b.topups_count),
+    app_c: fmtPrice(b.topups_approved_count),
+    app_sum: fmtPrice(b.topups_approved_sum),
+    photos: fmtPrice(b.receipt_photos_count),
+    currency: cur,
+  });
+
+  const rows = [];
+  if (b.orders_count > 0) {
+    rows.push([{ text: t(lang, "archive_all_orders_btn", { count: fmtPrice(b.orders_count) }), callback_data: `adm:arco:${b.id}:0` }]);
+  }
+  if (b.topups_count > 0) {
+    rows.push([{ text: t(lang, "archive_all_topups_btn", { count: fmtPrice(b.topups_count) }), callback_data: `adm:arct:${b.id}:0` }]);
+  }
+  rows.push([{ text: t(lang, "archive_restore_batch_btn"), callback_data: `adm:arcu:${b.id}` }]);
+  rows.push([{ text: t(lang, "back"), callback_data: "adm:arcb:0" }]);
+  return renderView(env, chatId, sourceMsg, text, kb(rows));
+}
+
+async function showArchivedOrders(env, settings, chatId, lang, batchId = 0, page = 0, sourceMsg = null) {
+  const pageSize = Math.max(getPageSize(settings), 6);
+  const total = await countArchivedOrders(env, { batchId });
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const orders = await listArchivedOrders(env, { batchId, limit: pageSize, offset: safePage * pageSize });
+  const tag = batchId > 0 ? ` (#${batchId})` : "";
+  const backCb = batchId > 0 ? `adm:arcbd:${batchId}` : "adm:arc";
+
+  const rows = [];
+  if (!orders.length) {
+    rows.push([{ text: t(lang, "back"), callback_data: backCb }]);
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      `${t(lang, "archive_orders_title", { tag, total })}\n\n${t(lang, "archive_orders_empty")}`,
+      kb(rows)
+    );
+  }
+
+  const iconMap = { pending: "⏳", paid: "✅", cancelled: "❌" };
+  for (const o of orders) {
+    const ic = o.status === "paid" && (o.delivery_count || 0) > 0 ? "📬" : iconMap[o.status] || "⏳";
+    rows.push([
+      {
+        text: `${ic} #${o.id} ${truncate(productName(o, lang), 18)} ×${o.quantity || 1} — ${fmtPrice(o.total_price)}`,
+        callback_data: `adm:ao:${o.id}:${batchId}:${safePage}`,
+      },
+    ]);
+  }
+  const nav = paginationRow(safePage, totalPages, `adm:arco:${batchId}:`);
+  if (nav) rows.push(nav);
+  rows.push([{ text: t(lang, "back"), callback_data: backCb }]);
+  return renderView(env, chatId, sourceMsg, t(lang, "archive_orders_title", { tag, total }), kb(rows));
+}
+
+async function showArchivedOrderDetail(env, settings, chatId, lang, orderId, batchId = 0, page = 0, sourceMsg = null) {
+  const o = await getOrder(env, orderId);
+  const backCb = `adm:arco:${batchId}:${page}`;
+  if (!o) {
+    return renderView(env, chatId, sourceMsg, t(lang, "unknown_action"), kb([[{ text: t(lang, "back"), callback_data: backCb }]]));
+  }
+  const cur = esc(currencyLabel(settings, lang));
+  const delivCount = o.delivery_count || 0;
+  const deliveryLine =
+    delivCount > 0
+      ? t(lang, "order_delivered_line", { count: delivCount, date: formatShortDate(o.delivered_at || o.updated_at) })
+      : "";
+  const banner = t(lang, "archive_item_banner", {
+    batch: o.archive_batch_id || "—",
+    date: formatShortDate(o.archived_at || o.updated_at),
+  });
+  const text =
+    banner +
+    t(lang, "admin_order_detail", {
+      id: o.id,
+      status: statusLabel(lang, o.status),
+      customer: userLink(o.user_id, o.first_name, o.username),
+      user_id: o.user_id,
+      product: esc(productName(o, lang)),
+      qty: o.quantity || 1,
+      duration_line:
+        (o.duration_days || 0) > 0 ? `\n${t(lang, "product_duration_line", { days: o.duration_days })}` : "",
+      price: fmtPrice(o.total_price),
+      currency: cur,
+      method: payMethodLabel(lang, o.payment_method),
+      date: formatShortDate(o.created_at),
+      delivery_line: deliveryLine,
+      refund_line: o.refunded ? t(lang, "order_refunded_line") : "",
+    });
+
+  const rows = [];
+  if (o.status === "paid") {
+    rows.push([
+      {
+        text: t(lang, delivCount > 0 ? "btn_deliver_more" : "btn_deliver_order"),
+        callback_data: `adm:odel:${o.id}`,
+      },
+    ]);
+  }
+  rows.push([
+    { text: "👤", callback_data: `adm:u:${o.user_id}` },
+    { text: t(lang, "back"), callback_data: backCb },
+  ]);
+  return renderView(env, chatId, sourceMsg, text, kb(rows));
+}
+
+async function showArchivedTopups(
+  env,
+  settings,
+  chatId,
+  lang,
+  { batchId = 0, photosOnly = false, page = 0 } = {},
+  sourceMsg = null
+) {
+  const pageSize = Math.max(getPageSize(settings), 6);
+  const total = await countArchivedTopups(env, { batchId, photosOnly });
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const items = await listArchivedTopups(env, { batchId, photosOnly, limit: pageSize, offset: safePage * pageSize });
+  const cur = currencyLabel(settings, lang);
+  const tag = batchId > 0 ? ` (#${batchId})` : "";
+  const title = photosOnly
+    ? t(lang, "archive_photos_title", { total })
+    : t(lang, "archive_topups_title", { tag, total });
+  const backCb = batchId > 0 ? `adm:arcbd:${batchId}` : "adm:arc";
+  const srcCode = photosOnly ? "p" : String(batchId);
+
+  const rows = [];
+  if (!items.length) {
+    rows.push([{ text: t(lang, "back"), callback_data: backCb }]);
+    return renderView(env, chatId, sourceMsg, `${title}\n\n${t(lang, "archive_topups_empty")}`, kb(rows));
+  }
+
+  const iconMap = { pending: "⏳", approved: "✅", rejected: "❌" };
+  for (const r of items) {
+    const ic = iconMap[r.status] || "⏳";
+    const pic = r.receipt_file_id ? "📸 " : "";
+    rows.push([
+      {
+        text: `${ic} ${pic}#${r.id} ${truncate(r.first_name || String(r.user_id), 14)} — ${fmtPrice(r.amount)} ${cur}`,
+        callback_data: `adm:at:${r.id}:${srcCode}:${safePage}`,
+      },
+    ]);
+  }
+  const nav = paginationRow(safePage, totalPages, photosOnly ? "adm:arcp:" : `adm:arct:${batchId}:`);
+  if (nav) rows.push(nav);
+  rows.push([{ text: t(lang, "back"), callback_data: backCb }]);
+  return renderView(env, chatId, sourceMsg, title, kb(rows));
+}
+
+async function showArchivedTopupDetail(env, settings, chatId, lang, topupId, srcCode = "0", page = 0, sourceMsg = null) {
+  const req = await getTopupRequest(env, topupId);
+  const backCb = srcCode === "p" ? `adm:arcp:${page}` : `adm:arct:${parsePage(srcCode)}:${page}`;
+  if (!req) {
+    return renderView(env, chatId, sourceMsg, t(lang, "unknown_action"), kb([[{ text: t(lang, "back"), callback_data: backCb }]]));
+  }
+  const cur = esc(currencyLabel(settings, lang));
+  const banner = t(lang, "archive_item_banner", {
+    batch: req.archive_batch_id || "—",
+    date: formatShortDate(req.archived_at || req.created_at),
+  });
+  const body = (maxLen) =>
+    banner +
+    t(lang, "admin_topup_detail", {
+      id: req.id,
+      status: t(lang, `topup_status_${req.status || "pending"}`),
+      customer: userLink(req.user_id, req.first_name, req.username),
+      user_id: req.user_id,
+      amount: fmtPrice(req.amount),
+      currency: cur,
+      receipt: req.receipt_text ? esc(truncate(req.receipt_text, maxLen)) : req.receipt_file_id ? "📸" : "—",
+      date: formatShortDate(req.created_at),
+    });
+
+  const fullText = body(400);
+  const rows = [];
+  if (req.status === "approved") {
+    rows.push([{ text: t(lang, "btn_send_user_file"), callback_data: `adm:usend:${req.user_id}:t:${req.id}` }]);
+  }
+  rows.push([
+    { text: "👤", callback_data: `adm:u:${req.user_id}` },
+    { text: t(lang, "back"), callback_data: backCb },
+  ]);
+
+  if (req.receipt_file_id) {
+    const caption = fullText.length <= 1020 ? fullText : body(180);
+    return renderPhotoView(env, chatId, sourceMsg, req.receipt_file_id, caption, fullText, kb(rows));
+  }
+  return renderView(env, chatId, sourceMsg, fullText, kb(rows));
 }
 
 // ---------------- Users & Wallet Management ----------------
@@ -1138,6 +1513,145 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
     await clearState(env, from.id);
     await answerCb(count > 0 ? t(lang, "deliver_done_toast", { count }) : t(lang, "cancelled"));
     return returnToBackView(env, settings, chatId, lang, backCb, sourceMsg);
+  }
+
+  // ---- Archive & Reset ----
+  if (data === "adm:arc") {
+    await answerCb();
+    return showArchiveHub(env, settings, chatId, lang, sourceMsg);
+  }
+
+  if (data.startsWith("adm:arcr:")) {
+    const code = data.slice("adm:arcr:".length);
+    const spec = ARCHIVE_SCOPES[code];
+    if (!spec) {
+      await answerCb();
+      return showArchiveHub(env, settings, chatId, lang, sourceMsg);
+    }
+    const s = await getArchiveSummary(env);
+    const hasItems =
+      (spec.scope === "orders" && s.activeOrders > 0) ||
+      (spec.scope === "topups" && s.activeTopups > 0) ||
+      (spec.scope === "both" && (s.activeOrders > 0 || s.activeTopups > 0));
+    if (!hasItems) {
+      await answerCb(t(lang, "archive_nothing_toast"), true);
+      return showArchiveHub(env, settings, chatId, lang, sourceMsg);
+    }
+    await answerCb();
+    return showArchiveConfirm(env, chatId, lang, code, sourceMsg);
+  }
+
+  if (data.startsWith("adm:arcrc:")) {
+    const code = data.slice("adm:arcrc:".length);
+    const spec = ARCHIVE_SCOPES[code];
+    if (!spec) {
+      await answerCb();
+      return showArchiveHub(env, settings, chatId, lang, sourceMsg);
+    }
+    const res = await archiveRecords(env, { scope: spec.scope, adminId: from.id });
+    if (!res.ok) {
+      await answerCb(t(lang, "archive_nothing_toast"), true);
+      return showArchiveHub(env, settings, chatId, lang, sourceMsg);
+    }
+    await answerCb(
+      t(lang, "archive_done_toast", {
+        id: res.batchId,
+        orders: res.ordersCount,
+        topups: res.topupsCount,
+      }),
+      true
+    );
+    return showArchiveHub(env, settings, chatId, lang, sourceMsg);
+  }
+
+  if (data.startsWith("adm:arcb:")) {
+    await answerCb();
+    return showArchiveBatches(env, settings, chatId, lang, parsePage(data.slice("adm:arcb:".length)), sourceMsg);
+  }
+
+  if (data.startsWith("adm:arcbd:")) {
+    await answerCb();
+    const id = parsePositiveId(data.slice("adm:arcbd:".length));
+    if (!id) return showArchiveBatches(env, settings, chatId, lang, 0, sourceMsg);
+    return showArchiveBatchDetail(env, settings, chatId, lang, id, sourceMsg);
+  }
+
+  if (data.startsWith("adm:arcu:")) {
+    const id = parsePositiveId(data.slice("adm:arcu:".length));
+    if (!id) {
+      await answerCb();
+      return showArchiveBatches(env, settings, chatId, lang, 0, sourceMsg);
+    }
+    const res = await restoreArchiveBatch(env, id);
+    if (!res.ok) {
+      await answerCb(t(lang, "unknown_action"), true);
+      return showArchiveBatches(env, settings, chatId, lang, 0, sourceMsg);
+    }
+    await answerCb(
+      t(lang, "archive_restored_toast", { orders: res.ordersRestored, topups: res.topupsRestored }),
+      true
+    );
+    return showArchiveHub(env, settings, chatId, lang, sourceMsg);
+  }
+
+  if (data.startsWith("adm:arco:")) {
+    await answerCb();
+    const parts = data.split(":");
+    return showArchivedOrders(env, settings, chatId, lang, parsePage(parts[2]), parsePage(parts[3]), sourceMsg);
+  }
+
+  if (data.startsWith("adm:arct:")) {
+    await answerCb();
+    const parts = data.split(":");
+    return showArchivedTopups(
+      env,
+      settings,
+      chatId,
+      lang,
+      { batchId: parsePage(parts[2]), photosOnly: false, page: parsePage(parts[3]) },
+      sourceMsg
+    );
+  }
+
+  if (data.startsWith("adm:arcp:")) {
+    await answerCb();
+    return showArchivedTopups(
+      env,
+      settings,
+      chatId,
+      lang,
+      { batchId: 0, photosOnly: true, page: parsePage(data.slice("adm:arcp:".length)) },
+      sourceMsg
+    );
+  }
+
+  if (data.startsWith("adm:ao:")) {
+    await answerCb();
+    const parts = data.split(":");
+    const id = parsePositiveId(parts[2]);
+    const batchId = parsePage(parts[3]);
+    const page = parsePage(parts[4]);
+    if (!id) return showArchivedOrders(env, settings, chatId, lang, batchId, page, sourceMsg);
+    return showArchivedOrderDetail(env, settings, chatId, lang, id, batchId, page, sourceMsg);
+  }
+
+  if (data.startsWith("adm:at:")) {
+    await answerCb();
+    const parts = data.split(":");
+    const id = parsePositiveId(parts[2]);
+    const srcCode = parts[3] === "p" ? "p" : String(parsePage(parts[3]));
+    const page = parsePage(parts[4]);
+    if (!id) {
+      return showArchivedTopups(
+        env,
+        settings,
+        chatId,
+        lang,
+        { batchId: srcCode === "p" ? 0 : parsePage(srcCode), photosOnly: srcCode === "p", page },
+        sourceMsg
+      );
+    }
+    return showArchivedTopupDetail(env, settings, chatId, lang, id, srcCode, page, sourceMsg);
   }
 
   // ---- Users & Wallet ----

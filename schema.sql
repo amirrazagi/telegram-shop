@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS orders (
   refunded          INTEGER NOT NULL DEFAULT 0, -- 1 once wallet refund was issued
   delivery_count    INTEGER NOT NULL DEFAULT 0, -- number of items/files delivered manually
   delivered_at      TEXT,                       -- last manual delivery timestamp
+  is_archived       INTEGER NOT NULL DEFAULT 0, -- 1 = moved to archive
+  archive_batch_id  INTEGER,                    -- archive_batches.id
+  archived_at       TEXT,                       -- archive timestamp
   created_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at        TEXT DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id),
@@ -94,8 +97,26 @@ CREATE TABLE IF NOT EXISTS topup_requests (
   status          TEXT NOT NULL DEFAULT 'pending', -- pending | approved | rejected
   reviewed_by     INTEGER,
   reviewed_at     TEXT,
+  is_archived     INTEGER NOT NULL DEFAULT 0,   -- 1 = moved to archive (receipt photo kept)
+  archive_batch_id INTEGER,                     -- archive_batches.id
+  archived_at     TEXT,                         -- archive timestamp
   created_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+-- Archive batches created whenever admin resets orders / receipts
+CREATE TABLE IF NOT EXISTS archive_batches (
+  id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+  scope                 TEXT NOT NULL DEFAULT 'both', -- both | orders | topups
+  orders_count          INTEGER NOT NULL DEFAULT 0,
+  orders_paid_count     INTEGER NOT NULL DEFAULT 0,
+  orders_paid_sum       INTEGER NOT NULL DEFAULT 0,
+  topups_count          INTEGER NOT NULL DEFAULT 0,
+  topups_approved_count INTEGER NOT NULL DEFAULT 0,
+  topups_approved_sum   INTEGER NOT NULL DEFAULT 0,
+  receipt_photos_count  INTEGER NOT NULL DEFAULT 0,
+  created_by            INTEGER,
+  created_at            TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Temporary multi-step state for user & admin flows
@@ -120,8 +141,10 @@ CREATE INDEX IF NOT EXISTS idx_users_active ON users(is_blocked, is_banned);
 CREATE INDEX IF NOT EXISTS idx_products_active ON products(is_active);
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_archive ON orders(is_archived, archive_batch_id, id DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_nonce ON orders(nonce) WHERE nonce IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_topup_archive ON topup_requests(is_archived, archive_batch_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_wallet_tx_user ON wallet_transactions(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_topup_status ON topup_requests(status, id DESC);
 CREATE INDEX IF NOT EXISTS idx_topup_user ON topup_requests(user_id, id DESC);

@@ -168,9 +168,65 @@ export const texts = {
     admin_add_product: "➕ افزودن محصول",
     admin_orders: "📦 مدیریت سفارش‌ها ({pending})",
     admin_topups: "💳 درخواست‌های شارژ ({pending})",
+    admin_archive_btn: "🗂 بایگانی و صفر کردن",
     admin_users: "👥 کاربران و کیف پول",
     admin_settings: "⚙️ تنظیمات فروشگاه",
     admin_broadcast: "📢 ارسال همگانی",
+    stats_archive_footer:
+      "\n\n🗂 <b>بایگانی:</b>\n" +
+      "• سفارش‌های بایگانی: <b>{orders}</b> (فروش: {revenue} {currency})\n" +
+      "• رسیدهای بایگانی: <b>{topups}</b> (📸 {photos} عکس رسید)",
+
+    // Archive & Reset
+    archive_hub_text:
+      "🗂 <b>بایگانی و صفر کردن سفارش‌ها و رسیدها</b>\n\n" +
+      "📌 <b>لیست فعال فعلی:</b>\n" +
+      "• 📦 سفارش‌های فعال: <b>{act_orders}</b>\n" +
+      "• 💳 رسیدهای فعال: <b>{act_topups}</b> (📸 {act_photos} عکس)\n\n" +
+      "🗄 <b>موجودی بایگانی (محفوظ):</b>\n" +
+      "• 📁 تعداد دسته‌های بایگانی: <b>{batches}</b>\n" +
+      "• 📦 سفارش‌های بایگانی: <b>{arc_orders}</b> (فروش: <b>{arc_ord_sum} {currency}</b>)\n" +
+      "• 💳 رسیدهای بایگانی: <b>{arc_topups}</b> (شارژ: <b>{arc_top_sum} {currency}</b>)\n" +
+      "• 📸 عکس‌های رسید محفوظ: <b>{arc_photos}</b>\n\n" +
+      "<i>با صفر کردن، هیچ سفارشی، رسیدی، عکس رسیدی یا موجودی کیف پولی حذف نمی‌شود — همه مرتب در یک دسته تاریخ‌دار بایگانی می‌شوند.</i>",
+    archive_reset_both_btn: "🧹 صفر کردن همه (سفارش‌ها + رسیدها)",
+    archive_reset_orders_btn: "📦 صفر کردن فقط سفارش‌ها",
+    archive_reset_topups_btn: "💳 صفر کردن فقط رسیدها",
+    archive_batches_btn: "📁 دسته‌های بایگانی ({count})",
+    archive_all_orders_btn: "📦 سفارش‌های بایگانی ({count})",
+    archive_all_topups_btn: "💳 رسیدهای بایگانی ({count})",
+    archive_photos_btn: "📸 عکس‌های رسید بایگانی ({count})",
+    archive_nothing_toast: "ℹ️ مورد فعالی برای صفر کردن وجود ندارد.",
+    archive_confirm_text:
+      "⚠️ <b>تأیید صفر کردن و انتقال به بایگانی</b>\n\n" +
+      "محدوده انتخاب‌شده: <b>{scope}</b>\n" +
+      "{summary}\n\n" +
+      "✅ آمار و لیست فعال صفر می‌شود.\n" +
+      "✅ تمام سفارش‌ها، رسیدها و <b>عکس‌های رسید 📸</b> به‌صورت مرتب در بایگانی نگهداری می‌شوند.\n" +
+      "✅ موجودی کیف پول کاربران و موجودی انبار تغییری نمی‌کند.\n" +
+      "✅ هر زمان بخواهید می‌توانید این دسته را برگردانید.",
+    archive_scope_both: "همه سفارش‌ها و رسیدها",
+    archive_scope_orders: "فقط سفارش‌ها",
+    archive_scope_topups: "فقط رسیدها",
+    archive_confirm_btn: "✅ بله، صفر کن و به بایگانی ببر",
+    archive_done_toast: "✅ بایگانی شد (دسته #{id}: {orders} سفارش، {topups} رسید)",
+    archive_batches_title: "📁 <b>دسته‌های بایگانی</b> ({total} دسته — مرتب از جدیدترین):",
+    archive_batches_empty: "📭 هنوز هیچ دسته‌ای بایگانی نشده است.",
+    archive_batch_detail:
+      "📁 <b>دسته بایگانی #{id}</b>\n" +
+      "📅 تاریخ بایگانی: <i>{date}</i>\n" +
+      "🏷 محدوده: <b>{scope}</b>\n\n" +
+      "📦 <b>سفارش‌ها:</b> {orders} مورد (پرداخت‌شده: {paid_c} | مجموع: <b>{paid_sum} {currency}</b>)\n" +
+      "💳 <b>رسیدها:</b> {topups} مورد (تأییدشده: {app_c} | مجموع: <b>{app_sum} {currency}</b>)\n" +
+      "📸 <b>عکس‌های رسید محفوظ:</b> {photos} عدد",
+    archive_restore_batch_btn: "↩️ بازگردانی این دسته به لیست فعال",
+    archive_restored_toast: "↩️ بازگردانی شد ({orders} سفارش، {topups} رسید)",
+    archive_orders_title: "📦 <b>سفارش‌های بایگانی‌شده</b>{tag} ({total} مورد):",
+    archive_orders_empty: "📭 سفارشی در این بخش بایگانی وجود ندارد.",
+    archive_topups_title: "💳 <b>رسیدهای بایگانی‌شده</b>{tag} ({total} مورد):",
+    archive_photos_title: "📸 <b>رسیدهای عکس‌دار بایگانی‌شده</b> ({total} مورد):",
+    archive_topups_empty: "📭 رسیدی در این بخش بایگانی وجود ندارد.",
+    archive_item_banner: "🗂 <b>بایگانی‌شده</b> — دسته #{batch} • <i>{date}</i>\n━━━━━━━━━━━━━━\n",
 
     // Admin stats
     stats_text:
@@ -584,9 +640,65 @@ export const texts = {
     admin_add_product: "➕ Add Product",
     admin_orders: "📦 Manage Orders ({pending})",
     admin_topups: "💳 Top-Up Requests ({pending})",
+    admin_archive_btn: "🗂 Archive & Reset",
     admin_users: "👥 Users & Wallet",
     admin_settings: "⚙️ Shop Settings",
     admin_broadcast: "📢 Broadcast",
+    stats_archive_footer:
+      "\n\n🗂 <b>Archive:</b>\n" +
+      "• Archived orders: <b>{orders}</b> (revenue: {revenue} {currency})\n" +
+      "• Archived receipts: <b>{topups}</b> (📸 {photos} photo(s))",
+
+    // Archive & Reset
+    archive_hub_text:
+      "🗂 <b>Archive &amp; Reset Orders / Receipts</b>\n\n" +
+      "📌 <b>Current active lists:</b>\n" +
+      "• 📦 Active orders: <b>{act_orders}</b>\n" +
+      "• 💳 Active receipts: <b>{act_topups}</b> (📸 {act_photos} photo(s))\n\n" +
+      "🗄 <b>Stored in archive (safe):</b>\n" +
+      "• 📁 Archive batches: <b>{batches}</b>\n" +
+      "• 📦 Archived orders: <b>{arc_orders}</b> (paid: <b>{arc_ord_sum} {currency}</b>)\n" +
+      "• 💳 Archived receipts: <b>{arc_topups}</b> (approved: <b>{arc_top_sum} {currency}</b>)\n" +
+      "• 📸 Saved receipt photos: <b>{arc_photos}</b>\n\n" +
+      "<i>Resetting never deletes orders, receipts, receipt photos, or wallet balances — everything is moved neatly into a dated archive batch.</i>",
+    archive_reset_both_btn: "🧹 Reset All (Orders + Receipts)",
+    archive_reset_orders_btn: "📦 Reset Orders Only",
+    archive_reset_topups_btn: "💳 Reset Receipts Only",
+    archive_batches_btn: "📁 Archive Batches ({count})",
+    archive_all_orders_btn: "📦 Archived Orders ({count})",
+    archive_all_topups_btn: "💳 Archived Receipts ({count})",
+    archive_photos_btn: "📸 Saved Receipt Photos ({count})",
+    archive_nothing_toast: "ℹ️ Nothing active to archive.",
+    archive_confirm_text:
+      "⚠️ <b>Confirm Reset &amp; Archive</b>\n\n" +
+      "Selected scope: <b>{scope}</b>\n" +
+      "{summary}\n\n" +
+      "✅ Active lists &amp; counters reset to 0.\n" +
+      "✅ All orders, receipts, and <b>receipt photos 📸</b> stay safely stored in the archive.\n" +
+      "✅ User wallet balances &amp; product stock stay untouched.\n" +
+      "✅ You can restore this batch anytime.",
+    archive_scope_both: "All Orders &amp; Receipts",
+    archive_scope_orders: "Orders Only",
+    archive_scope_topups: "Receipts Only",
+    archive_confirm_btn: "✅ Yes, Reset & Archive",
+    archive_done_toast: "✅ Archived (Batch #{id}: {orders} orders, {topups} receipts)",
+    archive_batches_title: "📁 <b>Archive Batches</b> ({total} — newest first):",
+    archive_batches_empty: "📭 No archive batches yet.",
+    archive_batch_detail:
+      "📁 <b>Archive Batch #{id}</b>\n" +
+      "📅 Archived: <i>{date}</i>\n" +
+      "🏷 Scope: <b>{scope}</b>\n\n" +
+      "📦 <b>Orders:</b> {orders} (paid: {paid_c} | total: <b>{paid_sum} {currency}</b>)\n" +
+      "💳 <b>Receipts:</b> {topups} (approved: {app_c} | total: <b>{app_sum} {currency}</b>)\n" +
+      "📸 <b>Saved receipt photos:</b> {photos}",
+    archive_restore_batch_btn: "↩️ Restore This Batch to Active",
+    archive_restored_toast: "↩️ Restored ({orders} orders, {topups} receipts)",
+    archive_orders_title: "📦 <b>Archived Orders</b>{tag} ({total}):",
+    archive_orders_empty: "📭 No archived orders here.",
+    archive_topups_title: "💳 <b>Archived Receipts</b>{tag} ({total}):",
+    archive_photos_title: "📸 <b>Archived Receipt Photos</b> ({total}):",
+    archive_topups_empty: "📭 No archived receipts here.",
+    archive_item_banner: "🗂 <b>Archived</b> — Batch #{batch} • <i>{date}</i>\n━━━━━━━━━━━━━━\n",
 
     // Admin stats
     stats_text:
