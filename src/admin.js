@@ -3,6 +3,7 @@
 
 import { t } from "./i18n.js";
 import {
+  MAX_ORDER_QTY,
   adjustWallet,
   approveOrder,
   awardReferralCommission,
@@ -33,9 +34,11 @@ import {
   recordOrderDelivery,
   reviewTopupRequest,
   searchUsers,
+  setProductDurationDays,
   setSetting,
   setState,
   toggleProductActive,
+  toggleProductDuration,
   toggleUserBan,
   updateProductField,
 } from "./db.js";
@@ -84,8 +87,15 @@ const PRODUCT_FIELD_MAP = {
   de: { col: "description_en", kind: "text", labelKey: "edit_desc_en" },
   pr: { col: "price", kind: "num", labelKey: "edit_price" },
   st: { col: "stock", kind: "num", labelKey: "edit_stock" },
+  mq: { col: "min_qty", kind: "min_qty", labelKey: "edit_min_qty" },
+  dd: { col: "duration_days", kind: "duration", labelKey: "edit_duration_days" },
   im: { col: "image_url", kind: "image", labelKey: "edit_image" },
 };
+
+const DURATION_PRESET_ROWS = [
+  [1, 3, 7, 10],
+  [14, 15, 20, 30],
+];
 
 const ORDER_FILTERS = {
   a: { status: null, labelKey: "filter_all" },
@@ -208,6 +218,9 @@ async function showAdminProductDetail(env, settings, chatId, lang, productId, so
   }
 
   const cur = esc(currencyLabel(settings, lang));
+  const minQty = Math.max(1, Number(p.min_qty) || 1);
+  const durOn = Number(p.duration_enabled) === 1;
+  const durDays = Math.max(1, Math.min(30, Number(p.duration_days) || 30));
   const text = t(lang, "admin_prod_detail", {
     id: p.id,
     status: p.is_active ? t(lang, "active_label") : t(lang, "inactive_label"),
@@ -216,6 +229,8 @@ async function showAdminProductDetail(env, settings, chatId, lang, productId, so
     price: fmtPrice(p.price),
     currency: cur,
     stock: fmtPrice(p.stock),
+    min_qty: fmtPrice(minQty),
+    duration_status: t(lang, durOn ? "duration_status_on" : "duration_status_off", { days: durDays }),
     has_image: p.image_url ? t(lang, "has_image_yes") : t(lang, "has_image_no"),
     desc_fa: esc(truncate(p.description_fa || "—", 300)),
     desc_en: esc(truncate(p.description_en || "—", 300)),
@@ -235,6 +250,14 @@ async function showAdminProductDetail(env, settings, chatId, lang, productId, so
       { text: t(lang, "edit_stock"), callback_data: `adm:pe:${p.id}:st` },
       { text: t(lang, "edit_image"), callback_data: `adm:pe:${p.id}:im` },
     ],
+    [
+      { text: `${t(lang, "edit_min_qty")} (${minQty})`, callback_data: `adm:pe:${p.id}:mq` },
+      {
+        text: t(lang, durOn ? "btn_duration_on" : "btn_duration_off", { days: durDays }),
+        callback_data: `adm:pdtog:${p.id}`,
+      },
+    ],
+    [{ text: t(lang, "edit_duration_days"), callback_data: `adm:pe:${p.id}:dd` }],
     [
       {
         text: p.is_active ? t(lang, "toggle_deactivate") : t(lang, "toggle_activate"),
@@ -324,6 +347,8 @@ async function showAdminOrderDetail(env, settings, chatId, lang, orderId, source
     user_id: o.user_id,
     product: esc(productName(o, lang)),
     qty: o.quantity || 1,
+    duration_line:
+      (o.duration_days || 0) > 0 ? `\n${t(lang, "product_duration_line", { days: o.duration_days })}` : "",
     price: fmtPrice(o.total_price),
     currency: cur,
     method: payMethodLabel(lang, o.payment_method),
@@ -793,20 +818,67 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
 
     await setState(env, from.id, "edit_product", 0, { productId: id, fieldCode: fCode });
     const promptKey =
-      spec.kind === "num"
-        ? "edit_field_prompt_num"
-        : spec.kind === "image"
-          ? "edit_field_prompt_img"
-          : spec.kind === "required"
-            ? "edit_field_prompt_required"
-            : "edit_field_prompt_text";
+      spec.kind === "min_qty"
+        ? "edit_field_prompt_min_qty"
+        : spec.kind === "duration"
+          ? "edit_field_prompt_duration"
+          : spec.kind === "num"
+            ? "edit_field_prompt_num"
+            : spec.kind === "image"
+              ? "edit_field_prompt_img"
+              : spec.kind === "required"
+                ? "edit_field_prompt_required"
+                : "edit_field_prompt_text";
+    const promptRows = [];
+    if (spec.kind === "duration") {
+      for (const presetRow of DURATION_PRESET_ROWS) {
+        promptRows.push(
+          presetRow.map((d) => ({
+            text: t(lang, "duration_days_unit", { days: d }),
+            callback_data: `adm:pdset:${id}:${d}`,
+          }))
+        );
+      }
+    }
+    promptRows.push([{ text: t(lang, "cancel"), callback_data: "adm:cancel" }]);
     return renderView(
       env,
       chatId,
       sourceMsg,
       t(lang, promptKey, { label: t(lang, spec.labelKey) }),
-      kb([[{ text: t(lang, "cancel"), callback_data: "adm:cancel" }]])
+      kb(promptRows)
     );
+  }
+
+  if (data.startsWith("adm:pdtog:")) {
+    const id = parsePositiveId(data.slice("adm:pdtog:".length));
+    if (!id) {
+      await answerCb();
+      return;
+    }
+    const updated = await toggleProductDuration(env, id);
+    if (!updated) {
+      await answerCb(t(lang, "product_not_found"), true);
+      return showAdminProducts(env, settings, chatId, lang, 0, sourceMsg);
+    }
+    const on = Number(updated.duration_enabled) === 1;
+    const days = Math.max(1, Math.min(30, Number(updated.duration_days) || 30));
+    await answerCb(t(lang, on ? "duration_toggled_on" : "duration_toggled_off", { days }));
+    return showAdminProductDetail(env, settings, chatId, lang, id, sourceMsg);
+  }
+
+  if (data.startsWith("adm:pdset:")) {
+    const parts = data.split(":");
+    const id = parsePositiveId(parts[2]);
+    const days = parseStrictInt(parts[3], { min: 1, max: 30 });
+    if (!id || days === null) {
+      await answerCb(t(lang, "invalid_duration_days"), true);
+      return showAdminProducts(env, settings, chatId, lang, 0, sourceMsg);
+    }
+    await setProductDurationDays(env, id, days);
+    await clearState(env, from.id);
+    await answerCb(t(lang, "duration_toggled_on", { days }));
+    return showAdminProductDetail(env, settings, chatId, lang, id, sourceMsg);
   }
 
   if (data.startsWith("adm:ptog:")) {
@@ -1345,7 +1417,25 @@ export async function handleAdminStateMessage(env, settings, msg, lang) {
     }
 
     let newVal;
-    if (spec.kind === "num") {
+    if (spec.kind === "min_qty") {
+      const n = parseStrictInt(text, { min: 1, max: MAX_ORDER_QTY });
+      if (n === null) {
+        await sendMessage(env, chatId, t(lang, "invalid_min_qty"));
+        return true;
+      }
+      newVal = n;
+    } else if (spec.kind === "duration") {
+      const days = parseStrictInt(text, { min: 1, max: 30 });
+      if (days === null) {
+        await sendMessage(env, chatId, t(lang, "invalid_duration_days"));
+        return true;
+      }
+      await setProductDurationDays(env, productId, days);
+      await clearState(env, from.id);
+      await sendMessage(env, chatId, t(lang, "duration_toggled_on", { days }));
+      await showAdminProductDetail(env, settings, chatId, lang, productId, null);
+      return true;
+    } else if (spec.kind === "num") {
       const n = parseStrictInt(text, { min: 0, max: 1_000_000_000_000 });
       if (n === null) {
         await sendMessage(env, chatId, t(lang, "invalid_number"));

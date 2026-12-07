@@ -20,6 +20,8 @@ const REQUIRED_TABLES = [
   "settings",
 ];
 
+export const MAX_ORDER_QTY = 9999;
+
 const USER_V2_COLUMNS = [
   ["lang_selected", "INTEGER NOT NULL DEFAULT 0"],
   ["visit_count", "INTEGER NOT NULL DEFAULT 1"],
@@ -28,7 +30,14 @@ const USER_V2_COLUMNS = [
   ["is_banned", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
+const PRODUCT_V2_COLUMNS = [
+  ["min_qty", "INTEGER NOT NULL DEFAULT 1"],
+  ["duration_enabled", "INTEGER NOT NULL DEFAULT 0"],
+  ["duration_days", "INTEGER NOT NULL DEFAULT 30"],
+];
+
 const ORDER_V2_COLUMNS = [
+  ["duration_days", "INTEGER NOT NULL DEFAULT 0"],
   ["payment_method", "TEXT NOT NULL DEFAULT 'manual'"],
   ["nonce", "TEXT"],
   ["referral_rewarded", "INTEGER NOT NULL DEFAULT 0"],
@@ -51,19 +60,22 @@ export async function ensureSchema(env) {
   if (migratingDbs.has(db)) return migratingDbs.get(db);
 
   const task = (async () => {
-    const [tablesRes, userColsRes, orderColsRes] = await Promise.all([
+    const [tablesRes, userColsRes, prodColsRes, orderColsRes] = await Promise.all([
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all(),
       db.prepare("PRAGMA table_info(users)").all().catch(() => ({ results: [] })),
+      db.prepare("PRAGMA table_info(products)").all().catch(() => ({ results: [] })),
       db.prepare("PRAGMA table_info(orders)").all().catch(() => ({ results: [] })),
     ]);
 
     const tables = new Set((tablesRes?.results || []).map((r) => r.name));
     const userCols = new Set((userColsRes?.results || []).map((r) => r.name));
+    const prodCols = new Set((prodColsRes?.results || []).map((r) => r.name));
     const orderCols = new Set((orderColsRes?.results || []).map((r) => r.name));
 
     const ready =
       REQUIRED_TABLES.every((name) => tables.has(name)) &&
       USER_V2_COLUMNS.every(([col]) => userCols.has(col)) &&
+      PRODUCT_V2_COLUMNS.every(([col]) => prodCols.has(col)) &&
       ORDER_V2_COLUMNS.every(([col]) => orderCols.has(col));
 
     if (ready) {
@@ -104,16 +116,19 @@ export async function ensureSchema(env) {
 
     if (!tables.has("products")) {
       await runSafe(`CREATE TABLE IF NOT EXISTS products (
-        id              INTEGER PRIMARY KEY AUTOINCREMENT,
-        name_fa         TEXT NOT NULL,
-        name_en         TEXT NOT NULL,
-        description_fa  TEXT DEFAULT '',
-        description_en  TEXT DEFAULT '',
-        price           INTEGER NOT NULL DEFAULT 0,
-        image_url       TEXT DEFAULT '',
-        stock           INTEGER NOT NULL DEFAULT 9999,
-        is_active       INTEGER NOT NULL DEFAULT 1,
-        created_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        name_fa          TEXT NOT NULL,
+        name_en          TEXT NOT NULL,
+        description_fa   TEXT DEFAULT '',
+        description_en   TEXT DEFAULT '',
+        price            INTEGER NOT NULL DEFAULT 0,
+        image_url        TEXT DEFAULT '',
+        stock            INTEGER NOT NULL DEFAULT 9999,
+        min_qty          INTEGER NOT NULL DEFAULT 1,
+        duration_enabled INTEGER NOT NULL DEFAULT 0,
+        duration_days    INTEGER NOT NULL DEFAULT 30,
+        is_active        INTEGER NOT NULL DEFAULT 1,
+        created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`);
     }
 
@@ -123,6 +138,7 @@ export async function ensureSchema(env) {
         user_id           INTEGER NOT NULL,
         product_id        INTEGER NOT NULL,
         quantity          INTEGER NOT NULL DEFAULT 1,
+        duration_days     INTEGER NOT NULL DEFAULT 0,
         total_price       INTEGER NOT NULL DEFAULT 0,
         payment_method    TEXT NOT NULL DEFAULT 'manual',
         status            TEXT NOT NULL DEFAULT 'pending',
@@ -207,6 +223,14 @@ export async function ensureSchema(env) {
       }
       if (addedLangSelected) {
         await runSafe("UPDATE users SET lang_selected = 1, visit_count = 2 WHERE visit_count = 1");
+      }
+    }
+
+    if (tables.has("products")) {
+      for (const [col, def] of PRODUCT_V2_COLUMNS) {
+        if (!prodCols.has(col)) {
+          await runSafe(`ALTER TABLE products ADD COLUMN ${col} ${def}`);
+        }
       }
     }
 
@@ -872,6 +896,9 @@ const EDITABLE_PRODUCT_FIELDS = new Set([
   "description_en",
   "price",
   "stock",
+  "min_qty",
+  "duration_enabled",
+  "duration_days",
   "image_url",
 ]);
 
@@ -937,6 +964,31 @@ export async function toggleProductActive(env, productId) {
     .first();
 }
 
+export async function toggleProductDuration(env, productId) {
+  if (!env.DB) return null;
+  return env.DB.prepare(
+    `UPDATE products
+     SET duration_enabled = CASE WHEN COALESCE(duration_enabled, 0) = 1 THEN 0 ELSE 1 END
+     WHERE id = ?
+     RETURNING *`
+  )
+    .bind(productId)
+    .first();
+}
+
+export async function setProductDurationDays(env, productId, days) {
+  if (!env.DB) return null;
+  const clamped = Math.max(1, Math.min(30, Math.trunc(Number(days) || 30)));
+  return env.DB.prepare(
+    `UPDATE products
+     SET duration_days = ?, duration_enabled = 1
+     WHERE id = ?
+     RETURNING *`
+  )
+    .bind(clamped, productId)
+    .first();
+}
+
 export async function deleteProductSafe(env, productId) {
   if (!env.DB) return { ok: false, reason: "no_db" };
   const ref = await env.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE product_id = ?")
@@ -959,7 +1011,7 @@ export async function deleteProductSafe(env, productId) {
  */
 export async function placeOrder(env, { userId, productId, quantity = 1, paymentMethod = "manual", nonce = null }) {
   if (!env.DB) return { ok: false, reason: "no_db" };
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ORDER_QTY) {
     return { ok: false, reason: "invalid_quantity" };
   }
   const method = paymentMethod === "wallet" ? "wallet" : "manual";
@@ -971,7 +1023,11 @@ export async function placeOrder(env, { userId, productId, quantity = 1, payment
 
   const product = await getProduct(env, productId);
   if (!product || !product.is_active) return { ok: false, reason: "not_found" };
+  const minQty = Math.max(1, Number(product.min_qty) || 1);
+  if (quantity < minQty) return { ok: false, reason: "below_min_qty", minQty };
   if (product.stock < quantity) return { ok: false, reason: "out_of_stock" };
+  const durationDays =
+    Number(product.duration_enabled) === 1 ? Math.max(1, Math.min(30, Number(product.duration_days) || 30)) : 0;
 
   const totalPrice = Number(product.price) * quantity;
   if (!Number.isSafeInteger(totalPrice) || totalPrice < 0) {
@@ -1027,10 +1083,10 @@ export async function placeOrder(env, { userId, productId, quantity = 1, payment
   let orderId;
   try {
     const ins = await env.DB.prepare(
-      `INSERT INTO orders (user_id, product_id, quantity, total_price, payment_method, status, nonce, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
+      `INSERT INTO orders (user_id, product_id, quantity, duration_days, total_price, payment_method, status, nonce, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
     )
-      .bind(userId, product.id, quantity, totalPrice, method, status, nonce)
+      .bind(userId, product.id, quantity, durationDays, totalPrice, method, status, nonce)
       .run();
     orderId = ins?.meta?.last_row_id;
   } catch (e) {
@@ -1062,7 +1118,7 @@ export async function placeOrder(env, { userId, productId, quantity = 1, payment
       .run();
   }
 
-  return { ok: true, orderId, product, quantity, totalPrice, paymentMethod: method, status, balanceAfter };
+  return { ok: true, orderId, product, quantity, durationDays, totalPrice, paymentMethod: method, status, balanceAfter };
 }
 
 export async function getOrder(env, orderId) {

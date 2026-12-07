@@ -2,6 +2,7 @@
 
 import { t } from "./i18n.js";
 import {
+  MAX_ORDER_QTY,
   awardReferralCommission,
   clearState,
   countProducts,
@@ -12,6 +13,7 @@ import {
   createTopupRequest,
   getProduct,
   getState,
+  getUser,
   getUserLangById,
   getUserProfileStats,
   listProducts,
@@ -173,10 +175,15 @@ export async function showShop(env, settings, chatId, lang, page = 0, sourceMsg 
 
   const cur = currencyLabel(settings, lang);
   const rows = products.map((p) => {
-    const badge = p.stock <= 0 ? "❌ " : "";
+    const minQty = Math.max(1, Number(p.min_qty) || 1);
+    const badge = p.stock < minQty ? "❌ " : "";
+    const durTag =
+      Number(p.duration_enabled) === 1
+        ? ` (${t(lang, "duration_days_unit", { days: Math.max(1, Math.min(30, Number(p.duration_days) || 30)) })})`
+        : "";
     return [
       {
-        text: `${badge}${truncate(productName(p, lang), 32)} — ${fmtPrice(p.price)} ${cur}`,
+        text: `${badge}${truncate(productName(p, lang) + durTag, 32)} — ${fmtPrice(p.price)} ${cur}`,
         callback_data: `prod:${p.id}`,
       },
     ];
@@ -207,20 +214,29 @@ export async function showProduct(env, settings, chatId, lang, productId, source
   const name = productName(p, lang);
   const desc = lang === "en" ? p.description_en || p.description_fa || "" : p.description_fa || p.description_en || "";
   const cur = esc(currencyLabel(settings, lang));
-  const stockLine = p.stock <= 0 ? t(lang, "out_of_stock") : t(lang, "product_stock", { stock: p.stock });
-  const priceLine = t(lang, "product_price", { price: fmtPrice(p.price), currency: cur });
+  const minQty = Math.max(1, Number(p.min_qty) || 1);
+  const durationDays =
+    Number(p.duration_enabled) === 1 ? Math.max(1, Math.min(30, Number(p.duration_days) || 30)) : 0;
+  const canOrder = p.stock >= minQty;
+  const metaLines = [
+    t(lang, "product_price", { price: fmtPrice(p.price), currency: cur }),
+    canOrder ? t(lang, "product_stock", { stock: p.stock }) : t(lang, "out_of_stock"),
+  ];
+  if (minQty > 1) metaLines.push(t(lang, "product_min_qty_line", { min: minQty }));
+  if (durationDays > 0) metaLines.push(t(lang, "product_duration_line", { days: durationDays }));
+  const metaBlock = metaLines.join("\n");
 
-  const fullText = `🛍️ <b>${esc(name)}</b>${desc ? `\n\n${esc(desc)}` : ""}\n\n${priceLine}\n${stockLine}`;
+  const fullText = `🛍️ <b>${esc(name)}</b>${desc ? `\n\n${esc(desc)}` : ""}\n\n${metaBlock}`;
 
   const rows = [];
-  if (p.stock > 0) rows.push([{ text: t(lang, "order_now"), callback_data: `ord:${p.id}:1` }]);
+  if (canOrder) rows.push([{ text: t(lang, "order_now"), callback_data: `ord:${p.id}:${minQty}` }]);
   rows.push([{ text: t(lang, "back"), callback_data: "menu:shop" }]);
   const extra = kb(rows);
 
   if (p.image_url) {
     // Keep Telegram photo caption <= 1024 chars even when HTML entities expand, without splitting tags
     const buildCaption = (d) =>
-      `🛍️ <b>${esc(name)}</b>${d ? `\n\n${esc(d)}` : ""}\n\n${priceLine}\n${stockLine}`;
+      `🛍️ <b>${esc(name)}</b>${d ? `\n\n${esc(d)}` : ""}\n\n${metaBlock}`;
     let limit = Math.min(desc.length, 900);
     let caption = buildCaption(desc ? truncate(desc, limit) : "");
     while (caption.length > 1020 && limit > 0) {
@@ -239,8 +255,14 @@ export async function showOrderConfirm(env, settings, chatId, lang, userRow, pro
     return renderView(env, chatId, sourceMsg, t(lang, "product_not_found"), backKeyboard(lang, "menu:shop"));
   }
 
-  const maxQty = Math.min(p.stock, 99);
-  const qty = Math.max(1, Math.min(requestedQty, maxQty));
+  const minQty = Math.max(1, Number(p.min_qty) || 1);
+  const maxQty = Math.min(p.stock, MAX_ORDER_QTY);
+  if (maxQty < minQty) {
+    return renderView(env, chatId, sourceMsg, t(lang, "out_of_stock"), backKeyboard(lang, "menu:shop"));
+  }
+  const qty = Math.max(minQty, Math.min(requestedQty, maxQty));
+  const durationDays =
+    Number(p.duration_enabled) === 1 ? Math.max(1, Math.min(30, Number(p.duration_days) || 30)) : 0;
   const total = Number(p.price) * qty;
   const cur = esc(currencyLabel(settings, lang));
   const balance = userRow?.wallet_balance || 0;
@@ -253,19 +275,29 @@ export async function showOrderConfirm(env, settings, chatId, lang, userRow, pro
     `🛍️ <b>${esc(productName(p, lang))}</b>`,
     t(lang, "order_unit_price", { price: fmtPrice(p.price), currency: cur }),
     t(lang, "order_qty_line", { qty }),
-    t(lang, "order_total_line", { total: fmtPrice(total), currency: cur }),
   ];
+  if (minQty > 1) lines.push(t(lang, "product_min_qty_line", { min: minQty }));
+  if (durationDays > 0) lines.push(t(lang, "product_duration_line", { days: durationDays }));
+  lines.push(t(lang, "order_total_line", { total: fmtPrice(total), currency: cur }));
   if (walletOn) {
     lines.push(t(lang, "wallet_balance_line", { balance: fmtPrice(balance), currency: cur }));
   }
 
   const rows = [];
-  if (maxQty > 1) {
+  if (maxQty > minQty) {
     rows.push([
-      { text: qty > 1 ? "➖" : "·", callback_data: qty > 1 ? `ord:${p.id}:${qty - 1}` : "noop" },
+      { text: qty > minQty ? "➖" : "·", callback_data: qty > minQty ? `ord:${p.id}:${qty - 1}` : "noop" },
       { text: `${qty} / ${maxQty}`, callback_data: "noop" },
       { text: qty < maxQty ? "➕" : "·", callback_data: qty < maxQty ? `ord:${p.id}:${qty + 1}` : "noop" },
     ]);
+    if (maxQty - minQty >= 10) {
+      const stepRow = [];
+      if (qty - 10 >= minQty) stepRow.push({ text: "-10", callback_data: `ord:${p.id}:${qty - 10}` });
+      if (qty - 5 >= minQty) stepRow.push({ text: "-5", callback_data: `ord:${p.id}:${qty - 5}` });
+      if (qty + 5 <= maxQty) stepRow.push({ text: "+5", callback_data: `ord:${p.id}:${qty + 5}` });
+      if (qty + 10 <= maxQty) stepRow.push({ text: "+10", callback_data: `ord:${p.id}:${qty + 10}` });
+      if (stepRow.length) rows.push(stepRow);
+    }
   }
 
   const nonce = randomNonce(4);
@@ -326,6 +358,11 @@ export async function handleConfirmOrder(
     if (result.reason === "duplicate") {
       await answerCb(t(lang, "duplicate_order_toast"), false);
       return;
+    }
+    if (result.reason === "below_min_qty") {
+      await answerCb(t(lang, "below_min_qty_toast", { min: result.minQty }), true);
+      const uRow = await getUser(env, from.id);
+      return showOrderConfirm(env, settings, chatId, lang, uRow, productId, result.minQty, sourceMsg);
     }
     if (result.reason === "out_of_stock") {
       await answerCb(t(lang, "out_of_stock_toast"), true);
@@ -424,6 +461,8 @@ export async function handleConfirmOrder(
         user_id: from.id,
         product: esc(productName(result.product, aLang)),
         qty: result.quantity,
+        duration_line:
+          (result.durationDays || 0) > 0 ? `\n${t(aLang, "product_duration_line", { days: result.durationDays })}` : "",
         price: fmtPrice(result.totalPrice),
         currency: aCur,
         method: payMethodLabel(aLang, result.paymentMethod),
@@ -449,9 +488,10 @@ export async function showMyOrders(env, settings, chatId, lang, userId, page = 0
     const lines = orders.map((o) => {
       const name = esc(productName(o, lang));
       const qtyTxt = (o.quantity || 1) > 1 ? ` ×${o.quantity}` : "";
+      const durBadge = (o.duration_days || 0) > 0 ? t(lang, "order_duration_badge", { days: o.duration_days }) : "";
       const delivBadge = (o.delivery_count || 0) > 0 ? t(lang, "order_delivered_badge") : "";
       return (
-        `<b>#${o.id}</b> • ${name}${qtyTxt}\n` +
+        `<b>#${o.id}</b> • ${name}${qtyTxt}${durBadge}\n` +
         `💰 ${fmtPrice(o.total_price)} ${cur} (${payMethodLabel(lang, o.payment_method)})\n` +
         `${statusLabel(lang, o.status)}${delivBadge} • <i>${formatShortDate(o.created_at)}</i>`
       );
