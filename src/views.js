@@ -406,10 +406,13 @@ export async function handleConfirmOrder(
     const aCur = esc(currencyLabel(settings, aLang));
     const aRows = [];
     if (result.status === "pending") {
+      aRows.push([{ text: t(aLang, "btn_approve_and_deliver"), callback_data: `adm:opayd:${result.orderId}` }]);
       aRows.push([
         { text: t(aLang, "btn_approve_order"), callback_data: `adm:opay:${result.orderId}` },
         { text: "❌", callback_data: `adm:ocan:${result.orderId}` },
       ]);
+    } else if (result.status === "paid") {
+      aRows.push([{ text: t(aLang, "btn_deliver_order"), callback_data: `adm:odel:${result.orderId}` }]);
     }
     aRows.push([{ text: t(aLang, "view_order_btn", { id: result.orderId }), callback_data: `adm:o:${result.orderId}` }]);
     await notifyUser(
@@ -446,10 +449,11 @@ export async function showMyOrders(env, settings, chatId, lang, userId, page = 0
     const lines = orders.map((o) => {
       const name = esc(productName(o, lang));
       const qtyTxt = (o.quantity || 1) > 1 ? ` ×${o.quantity}` : "";
+      const delivBadge = (o.delivery_count || 0) > 0 ? t(lang, "order_delivered_badge") : "";
       return (
         `<b>#${o.id}</b> • ${name}${qtyTxt}\n` +
         `💰 ${fmtPrice(o.total_price)} ${cur} (${payMethodLabel(lang, o.payment_method)})\n` +
-        `${statusLabel(lang, o.status)} • <i>${formatShortDate(o.created_at)}</i>`
+        `${statusLabel(lang, o.status)}${delivBadge} • <i>${formatShortDate(o.created_at)}</i>`
       );
     });
     text = `${t(lang, "my_orders_title")}\n\n${lines.join("\n\n")}`;
@@ -827,6 +831,7 @@ export async function handleUserStateMessage(env, settings, msg, userRow, lang) 
         receipt: receiptText ? esc(truncate(receiptText, 400)) : "📸",
       });
       const actionKb = kb([
+        [{ text: t(aLang, "btn_approve_topup_deliver"), callback_data: `adm:tappd:${topupId}` }],
         [
           { text: t(aLang, "btn_approve_topup"), callback_data: `adm:tapp:${topupId}` },
           { text: t(aLang, "btn_reject_topup"), callback_data: `adm:trej:${topupId}` },

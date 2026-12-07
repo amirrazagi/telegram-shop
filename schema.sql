@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS orders (
   nonce             TEXT,                       -- idempotency key to prevent duplicate clicks
   referral_rewarded INTEGER NOT NULL DEFAULT 0, -- 1 once referrer commission was paid
   refunded          INTEGER NOT NULL DEFAULT 0, -- 1 once wallet refund was issued
+  delivery_count    INTEGER NOT NULL DEFAULT 0, -- number of items/files delivered manually
+  delivered_at      TEXT,                       -- last manual delivery timestamp
   created_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at        TEXT DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id),

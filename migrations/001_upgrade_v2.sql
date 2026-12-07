@@ -20,6 +20,8 @@ ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'manual';
 ALTER TABLE orders ADD COLUMN nonce TEXT;
 ALTER TABLE orders ADD COLUMN referral_rewarded INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE orders ADD COLUMN refunded INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN delivery_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN delivered_at TEXT;
 ALTER TABLE orders ADD COLUMN updated_at TEXT;
 
 UPDATE orders SET updated_at = created_at WHERE updated_at IS NULL;

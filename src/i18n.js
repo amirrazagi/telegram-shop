@@ -253,9 +253,15 @@ export const texts = {
       "💰 مبلغ کل: <b>{price} {currency}</b>\n" +
       "💳 روش پرداخت: {method}\n" +
       "📅 تاریخ ثبت: {date}" +
+      "{delivery_line}" +
       "{refund_line}",
+    order_delivered_line: "\n📬 تحویل دستی: <b>{count} مورد</b> ({date})",
+    order_delivered_badge: " • 📬 تحویل‌شده",
     order_refunded_line: "\n↩️ مبلغ به کیف پول مشتری برگشت داده شده ✅",
     btn_approve_order: "✅ تأیید پرداخت",
+    btn_approve_and_deliver: "✅ تأیید پرداخت و ارسال محصول",
+    btn_deliver_order: "📦 ارسال فایل / محصول به مشتری",
+    btn_deliver_more: "📦 ارسال فایل / پیام بیشتر",
     btn_cancel_order: "❌ لغو سفارش (بازگشت موجودی)",
     btn_cancel_refund: "❌ لغو + بازگشت وجه به کیف پول",
     btn_cancel_no_refund: "❌ لغو بدون بازگشت وجه",
@@ -281,6 +287,8 @@ export const texts = {
       "📝 رسید / کد پیگیری: {receipt}\n" +
       "📅 تاریخ: {date}",
     btn_approve_topup: "✅ تأیید و شارژ کیف پول",
+    btn_approve_topup_deliver: "✅ تأیید رسید و ارسال فایل/محصول",
+    btn_send_user_file: "📦 ارسال فایل / محصول به کاربر",
     btn_reject_topup: "❌ رد درخواست",
     topup_already_reviewed: "⚠️ این درخواست قبلاً بررسی شده است.",
     topup_approved_toast: "✅ کیف پول شارژ شد",
@@ -290,6 +298,29 @@ export const texts = {
       "👤 کاربر: {customer} (<code>{user_id}</code>)\n" +
       "💰 مبلغ: <b>{amount} {currency}</b>\n" +
       "📝 توضیح / کد پیگیری: {receipt}",
+
+    // Manual product / file delivery
+    deliver_order_prompt:
+      "📦 <b>ارسال محصول برای سفارش #{id}</b>\n\n" +
+      "👤 مشتری: {customer} (<code>{user_id}</code>)\n" +
+      "🛍️ محصول: <b>{product}</b> (×{qty})\n\n" +
+      "الان هر <b>فایل، عکس، ویدیو، ویس، لینک یا متن</b> (اکانت، کد لایسنس، کانفیگ و...) رو بفرستید تا مستقیم و بدون تگ Forward به مشتری ارسال بشه.\n" +
+      "می‌تونید <b>چند فایل یا پیام پشت‌سرهم</b> بفرستید و در پایان دکمه «اتمام ارسال» رو بزنید.\n\n" +
+      "<i>(برای انصراف /cancel)</i>",
+    deliver_user_prompt:
+      "📦 <b>ارسال فایل / محصول به کاربر</b>\n\n" +
+      "👤 کاربر: {customer} (<code>{user_id}</code>){ref_line}\n\n" +
+      "الان هر <b>فایل، عکس، ویدیو، ویس، لینک یا متن</b> (اکانت، کد لایسنس، کانفیگ و...) رو بفرستید تا مستقیم و بدون تگ Forward به کاربر ارسال بشه.\n" +
+      "می‌تونید <b>چند فایل یا پیام پشت‌سرهم</b> بفرستید و در پایان دکمه «اتمام ارسال» رو بزنید.\n\n" +
+      "<i>(برای انصراف /cancel)</i>",
+    deliver_topup_ref_line: "\n🧾 بابت رسید شارژ <b>#{id}</b>",
+    deliver_item_sent: "✅ <b>مورد {count} برای مشتری ارسال شد!</b>\nاگر فایل یا توضیح دیگه‌ای هم دارید بفرستید، وگرنه دکمه زیر رو بزنید:",
+    deliver_done_btn: "✅ اتمام ارسال ({count} مورد)",
+    deliver_done_toast: "✅ ارسال تکمیل شد ({count} مورد)",
+    deliver_failed_blocked: "⚠️ ارسال ناموفق: این کاربر ربات را بلاک کرده یا چت او در دسترس نیست.",
+    deliver_failed_other: "❌ خطا در ارسال این پیام ({reason}). دوباره تلاش کنید یا روی «اتمام» بزنید.",
+    deliver_order_user_header: "📦 <b>تحویل سفارش #{id}</b>\n🛍️ محصول: <b>{product}</b>\n\nفایل / اطلاعات محصول خریداری‌شده شما:",
+    deliver_direct_user_header: "📦 <b>ارسال فایل / پیام از طرف مدیریت فروشگاه:</b>",
 
     // Admin users
     admin_users_title: "👥 <b>مدیریت کاربران</b> ({total} کاربر):",
@@ -619,9 +650,15 @@ export const texts = {
       "💰 Total: <b>{price} {currency}</b>\n" +
       "💳 Method: {method}\n" +
       "📅 Created: {date}" +
+      "{delivery_line}" +
       "{refund_line}",
+    order_delivered_line: "\n📬 Manual delivery: <b>{count} item(s)</b> ({date})",
+    order_delivered_badge: " • 📬 Delivered",
     order_refunded_line: "\n↩️ Refunded to customer wallet ✅",
     btn_approve_order: "✅ Mark as Paid",
+    btn_approve_and_deliver: "✅ Approve & Send Product",
+    btn_deliver_order: "📦 Send File / Product to Buyer",
+    btn_deliver_more: "📦 Send More Files / Messages",
     btn_cancel_order: "❌ Cancel Order (restore stock)",
     btn_cancel_refund: "❌ Cancel + Refund to Wallet",
     btn_cancel_no_refund: "❌ Cancel without Refund",
@@ -647,6 +684,8 @@ export const texts = {
       "📝 Receipt / Tracking: {receipt}\n" +
       "📅 Date: {date}",
     btn_approve_topup: "✅ Approve & Credit Wallet",
+    btn_approve_topup_deliver: "✅ Approve & Send File/Product",
+    btn_send_user_file: "📦 Send File / Product to User",
     btn_reject_topup: "❌ Reject Request",
     topup_already_reviewed: "⚠️ This request was already reviewed.",
     topup_approved_toast: "✅ Wallet credited",
@@ -656,6 +695,29 @@ export const texts = {
       "👤 User: {customer} (<code>{user_id}</code>)\n" +
       "💰 Amount: <b>{amount} {currency}</b>\n" +
       "📝 Receipt / Note: {receipt}",
+
+    // Manual product / file delivery
+    deliver_order_prompt:
+      "📦 <b>Deliver Product for Order #{id}</b>\n\n" +
+      "👤 Buyer: {customer} (<code>{user_id}</code>)\n" +
+      "🛍️ Product: <b>{product}</b> (×{qty})\n\n" +
+      "Send any <b>file, photo, video, voice, link, or text</b> (account, license key, config, etc.) and it will be copied directly to the buyer with no Forward tag.\n" +
+      "You can send <b>multiple files or messages in a row</b>, then tap Done.\n\n" +
+      "<i>(send /cancel to abort)</i>",
+    deliver_user_prompt:
+      "📦 <b>Send File / Product to User</b>\n\n" +
+      "👤 User: {customer} (<code>{user_id}</code>){ref_line}\n\n" +
+      "Send any <b>file, photo, video, voice, link, or text</b> (account, license key, config, etc.) and it will be copied directly to the user with no Forward tag.\n" +
+      "You can send <b>multiple files or messages in a row</b>, then tap Done.\n\n" +
+      "<i>(send /cancel to abort)</i>",
+    deliver_topup_ref_line: "\n🧾 For top-up receipt <b>#{id}</b>",
+    deliver_item_sent: "✅ <b>Item {count} sent to the customer!</b>\nSend another file/message if needed, or tap Done below:",
+    deliver_done_btn: "✅ Done ({count} sent)",
+    deliver_done_toast: "✅ Delivery finished ({count} item(s))",
+    deliver_failed_blocked: "⚠️ Delivery failed: this user has blocked the bot or the chat is unavailable.",
+    deliver_failed_other: "❌ Failed to send this message ({reason}). Try again or tap Done.",
+    deliver_order_user_header: "📦 <b>Delivery for Order #{id}</b>\n🛍️ Product: <b>{product}</b>\n\nYour purchased file / product details:",
+    deliver_direct_user_header: "📦 <b>File / message from shop admin:</b>",
 
     // Admin users
     admin_users_title: "👥 <b>Manage Users</b> ({total} total):",

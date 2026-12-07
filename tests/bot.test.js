@@ -103,7 +103,7 @@ function createHarness({ adminId = "100", blockedUsers = new Set(), failSendPhot
     if (method === "sendPhoto" && body.caption && body.caption.length > 1024) {
       return Response.json({ ok: false, error_code: 400, description: "Bad Request: message caption is too long" }, { status: 400 });
     }
-    if (method === "sendMessage" || method === "sendPhoto") {
+    if (method === "sendMessage" || method === "sendPhoto" || method === "copyMessage") {
       return Response.json({ ok: true, result: { message_id: ++nextMsgId, chat: { id: body.chat_id } } });
     }
     return Response.json({ ok: true, result: true });
@@ -953,5 +953,152 @@ test("HTML parse error fallback retries cleanly without parse_mode", async () =>
     h.restore();
   }
 });
+
+test("Manual delivery: 1-tap order approve+deliver copies multiple files/messages without forward tag & tracks count", async () => {
+  const h = createHarness();
+  try {
+    const admin = { id: 100, first_name: "Admin" };
+    const buyer = { id: 301, first_name: "Sara", username: "sara_k" };
+    await handleMessage(h.env, makeMsg(admin, "/start fa"));
+    await handleMessage(h.env, makeMsg(buyer, "/start en"));
+
+    // Buyer creates a manual pending order
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "cfm:1:1:m:deliv1"));
+    const adminNotif = h.calls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === "100");
+    assert.ok(adminNotif);
+    const notifButtons = adminNotif.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(notifButtons.includes("adm:opayd:1"), "Pending order notification should include 1-tap approve+deliver");
+
+    // Admin taps 1-tap approve + deliver
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:opayd:1"));
+    assert.equal(h.calls.filter((c) => c.method === "answerCallbackQuery").length, 1);
+    const st = await h.DB.prepare("SELECT state, data FROM user_state WHERE user_id = 100").first();
+    assert.equal(st.state, "admin_deliver");
+    assert.equal(JSON.parse(st.data).orderId, 1);
+
+    // Admin sends a document file (no text!)
+    h.clearCalls();
+    await handleMessage(
+      h.env,
+      makeMsg(admin, "", {
+        message_id: 701,
+        text: undefined,
+        document: { file_id: "DOC_ZIP_123", file_name: "product.zip" },
+      })
+    );
+    const headers1 = h.calls.filter((c) => c.method === "sendMessage" && c.body.chat_id === 301);
+    assert.equal(headers1.length, 1, "Buyer should receive English delivery header once");
+    assert.match(headers1[0].body.text, /Delivery for Order #1/);
+    const copies1 = h.calls.filter((c) => c.method === "copyMessage" && c.body.chat_id === 301);
+    assert.equal(copies1.length, 1);
+    assert.equal(copies1[0].body.from_chat_id, 100);
+    assert.equal(copies1[0].body.message_id, 701);
+
+    // Admin sends a second follow-up text (password/license key)
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(admin, "PASS: xyz-999", { message_id: 702 }));
+    const headers2 = h.calls.filter((c) => c.method === "sendMessage" && c.body.chat_id === 301);
+    assert.equal(headers2.length, 0, "Header must NOT be repeated for subsequent items");
+    const copies2 = h.calls.filter((c) => c.method === "copyMessage" && c.body.chat_id === 301);
+    assert.equal(copies2.length, 1);
+    assert.equal(copies2[0].body.message_id, 702);
+
+    // DB tracks delivery_count = 2 and delivered_at
+    const ord = await h.DB.prepare("SELECT status, delivery_count, delivered_at FROM orders WHERE id = 1").first();
+    assert.equal(ord.status, "paid");
+    assert.equal(ord.delivery_count, 2);
+    assert.ok(ord.delivered_at);
+
+    // Admin finishes delivery -> returns to order detail showing delivery count
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:deldone"));
+    const cleared = await h.DB.prepare("SELECT state FROM user_state WHERE user_id = 100").first();
+    assert.equal(cleared, null);
+    const detail = h.calls.find((c) => c.method === "editMessageText" && c.body.chat_id === 100);
+    assert.ok(detail);
+    assert.match(detail.body.text, /2 مورد/);
+
+    // Buyer sees delivered badge in My Orders
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "menu:orders"));
+    const buyerOrders = h.calls.find((c) => c.method === "editMessageText" && c.body.chat_id === 301);
+    assert.match(buyerOrders.body.text, /Delivered/);
+  } finally {
+    h.restore();
+  }
+});
+
+test("Manual delivery: top-up receipt approve+deliver, direct user send & blocked user handling", async () => {
+  const blockedUsers = new Set([402]);
+  const h = createHarness({ blockedUsers });
+  try {
+    const admin = { id: 100, first_name: "Admin" };
+    const user = { id: 401, first_name: "Reza" };
+    const blocked = { id: 402, first_name: "Ghost" };
+    await handleMessage(h.env, makeMsg(admin, "/start fa"));
+    await handleMessage(h.env, makeMsg(user, "/start fa"));
+    await handleMessage(h.env, makeMsg(blocked, "/start fa"));
+
+    // User submits a top-up receipt photo (enough to cover demo product #1)
+    await handleCallback(h.env, makeCb(user, "wal:amt:250000"));
+    h.clearCalls();
+    await handleMessage(
+      h.env,
+      makeMsg(user, "", {
+        message_id: 21,
+        text: undefined,
+        caption: "Ref 884422",
+        photo: [{ file_id: "RECEIPT_PHOTO_1" }],
+      })
+    );
+    const adminPhoto = h.calls.find((c) => c.method === "sendPhoto" && String(c.body.chat_id) === "100");
+    assert.ok(adminPhoto);
+    const topBtns = adminPhoto.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(topBtns.includes("adm:tappd:1"), "Top-up receipt notification should include approve+deliver button");
+
+    // Admin taps 1-tap approve receipt + deliver
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:tappd:1", { photo: [{ file_id: "RECEIPT_PHOTO_1" }] }));
+    const uRow = await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 401").first();
+    assert.equal(uRow.wallet_balance, 250000);
+
+    // Admin sends a product photo/file to user 401
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(admin, "کد هدیه: ABC-123", { message_id: 801 }));
+    assert.equal(h.calls.filter((c) => c.method === "copyMessage" && c.body.chat_id === 401).length, 1);
+
+    // Finish -> returns to approved top-up receipt detail which also includes send file button
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:deldone"));
+    const reopened = h.calls.find((c) => c.method === "sendPhoto" && String(c.body.chat_id) === "100");
+    assert.ok(reopened);
+    const reopenedBtns = reopened.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(reopenedBtns.includes("adm:usend:401:t:1"));
+
+    // Instant wallet purchase notifies admin with direct deliver button
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(user, "cfm:1:1:w:waldeliv1"));
+    const wNotif = h.calls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === "100");
+    assert.ok(wNotif);
+    const wBtns = wNotif.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(wBtns.includes("adm:odel:1"), "Wallet-paid order notification should include deliver button");
+
+    // Direct delivery to a blocked user clears state and marks is_blocked=1
+    await handleCallback(h.env, makeCb(admin, "adm:usend:402:u:0"));
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(admin, "hello", { message_id: 901 }));
+    const st = await h.DB.prepare("SELECT state FROM user_state WHERE user_id = 100").first();
+    assert.equal(st, null);
+    const bRow = await h.DB.prepare("SELECT is_blocked FROM users WHERE id = 402").first();
+    assert.equal(bRow.is_blocked, 1);
+    const warn = h.calls.find((c) => c.method === "sendMessage" && c.body.chat_id === 100);
+    assert.match(warn.body.text, /بلاک/);
+  } finally {
+    h.restore();
+  }
+});
+
 
 
