@@ -10,6 +10,7 @@ import {
   countReferrals,
   countUserOrders,
   countUserTopups,
+  countVpnServers,
   countWalletTransactions,
   createTopupRequest,
   getCategory,
@@ -196,13 +197,17 @@ export async function showShop(env, settings, chatId, lang, page = 0, sourceMsg 
   const perPage = 12;
   const totalPages = Math.max(1, Math.ceil(activeCatTotal / perPage));
   const safePage = Math.max(0, Math.min(catPage, totalPages - 1));
-  const [cats, uncatCount, totalProds] = await Promise.all([
+  const [cats, uncatCount, totalProds, activeVpnCount] = await Promise.all([
     listCategories(env, { activeOnly: true, limit: perPage, offset: safePage * perPage }),
     countProducts(env, { activeOnly: true, categoryId: 0 }),
     countProducts(env, { activeOnly: true }),
+    settings.vpn_enabled !== "0" ? countVpnServers(env, { activeOnly: true }) : Promise.resolve(0),
   ]);
 
   const rows = [];
+  if (activeVpnCount > 0) {
+    rows.push([{ text: t(lang, "vpn_shop_shortcut_btn", { count: activeVpnCount }), callback_data: "menu:vpn" }]);
+  }
   const useTwoCol = cats.length >= 2;
   if (useTwoCol) {
     for (let i = 0; i < cats.length; i += 2) {
@@ -252,7 +257,10 @@ export async function showShopAllProducts(
   { flatMode = false } = {}
 ) {
   const pageSize = getPageSize(settings);
-  const total = await countProducts(env, { activeOnly: true });
+  const [total, activeVpnCount] = await Promise.all([
+    countProducts(env, { activeOnly: true }),
+    flatMode && settings.vpn_enabled !== "0" ? countVpnServers(env, { activeOnly: true }) : Promise.resolve(0),
+  ]);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.max(0, Math.min(page, totalPages - 1));
   const products = await listProducts(env, { activeOnly: true, limit: pageSize, offset: safePage * pageSize });
@@ -261,11 +269,22 @@ export async function showShopAllProducts(
     ? { text: t(lang, "back"), callback_data: "menu:main" }
     : { text: t(lang, "back_to_sections"), callback_data: "menu:shop" };
 
+  const vpnShortcutRow =
+    activeVpnCount > 0
+      ? [[{ text: t(lang, "vpn_shop_shortcut_btn", { count: activeVpnCount }), callback_data: "menu:vpn" }]]
+      : [];
+
   if (!products.length) {
-    return renderView(env, chatId, sourceMsg, `${t(lang, "shop_title")}\n\n${t(lang, "no_products")}`, kb([[backBtn]]));
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      `${t(lang, "shop_title")}\n\n${t(lang, "no_products")}`,
+      kb([...vpnShortcutRow, [backBtn]])
+    );
   }
 
-  const rows = productListRows(products, settings, lang);
+  const rows = [...vpnShortcutRow, ...productListRows(products, settings, lang)];
   const nav = paginationRow(safePage, totalPages, flatMode ? "shop:p:" : "shop:all:");
   if (nav) rows.push(nav);
   rows.push([backBtn]);
@@ -612,10 +631,11 @@ export async function showMyOrders(env, settings, chatId, lang, userId, page = 0
     const lines = orders.map((o) => {
       const name = esc(productName(o, lang));
       const qtyTxt = (o.quantity || 1) > 1 ? ` ×${o.quantity}` : "";
+      const gbBadge = (o.vpn_gb || 0) > 0 ? t(lang, "vpn_order_gb_badge", { gb: o.vpn_gb }) : "";
       const durBadge = (o.duration_days || 0) > 0 ? t(lang, "order_duration_badge", { days: o.duration_days }) : "";
       const delivBadge = (o.delivery_count || 0) > 0 ? t(lang, "order_delivered_badge") : "";
       return (
-        `<b>#${o.id}</b> • ${name}${qtyTxt}${durBadge}\n` +
+        `<b>#${o.id}</b> • ${name}${qtyTxt}${gbBadge}${durBadge}\n` +
         `💰 ${fmtPrice(o.total_price)} ${cur} (${payMethodLabel(lang, o.payment_method)})\n` +
         `${statusLabel(lang, o.status)}${delivBadge} • <i>${formatShortDate(o.created_at)}</i>`
       );

@@ -2,7 +2,7 @@
 
 import { normalizeLang } from "./i18n.js";
 import { buildDefaultSettings } from "./settings-schema.js";
-import { normalizeUsername, parseStrictInt } from "./utils.js";
+import { iranDateKey, normalizeUsername, parseStrictInt } from "./utils.js";
 
 // ---------------- Automatic Idempotent Schema Migration ----------------
 
@@ -13,6 +13,8 @@ const REQUIRED_TABLES = [
   "users",
   "categories",
   "products",
+  "vpn_servers",
+  "vpn_test_links",
   "orders",
   "referrals",
   "wallet_transactions",
@@ -24,6 +26,10 @@ const REQUIRED_TABLES = [
 
 export const MAX_ORDER_QTY = 9999;
 export const MAX_CATEGORIES = 30;
+export const VPN_MIN_GB = 1;
+export const VPN_MAX_GB = 1000;
+export const VPN_MIN_DAYS = 1;
+export const VPN_MAX_DAYS = 30;
 
 const USER_V2_COLUMNS = [
   ["lang_selected", "INTEGER NOT NULL DEFAULT 0"],
@@ -38,9 +44,12 @@ const PRODUCT_V2_COLUMNS = [
   ["min_qty", "INTEGER NOT NULL DEFAULT 1"],
   ["duration_enabled", "INTEGER NOT NULL DEFAULT 0"],
   ["duration_days", "INTEGER NOT NULL DEFAULT 30"],
+  ["is_system", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
 const ORDER_V2_COLUMNS = [
+  ["vpn_server_id", "INTEGER"],
+  ["vpn_gb", "INTEGER NOT NULL DEFAULT 0"],
   ["duration_days", "INTEGER NOT NULL DEFAULT 0"],
   ["payment_method", "TEXT NOT NULL DEFAULT 'manual'"],
   ["nonce", "TEXT"],
@@ -157,7 +166,42 @@ export async function ensureSchema(env) {
         duration_enabled INTEGER NOT NULL DEFAULT 0,
         duration_days    INTEGER NOT NULL DEFAULT 30,
         is_active        INTEGER NOT NULL DEFAULT 1,
+        is_system        INTEGER NOT NULL DEFAULT 0,
         created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`);
+    }
+
+    const hadVpnTable = tables.has("vpn_servers");
+    if (!hadVpnTable) {
+      await runSafe(`CREATE TABLE IF NOT EXISTS vpn_servers (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        name_fa        TEXT NOT NULL,
+        name_en        TEXT NOT NULL,
+        flag           TEXT DEFAULT '🌐',
+        description_fa TEXT DEFAULT '',
+        description_en TEXT DEFAULT '',
+        price_per_gb   INTEGER NOT NULL DEFAULT 3000,
+        price_per_day  INTEGER NOT NULL DEFAULT 0,
+        base_price     INTEGER NOT NULL DEFAULT 0,
+        min_gb         INTEGER NOT NULL DEFAULT 1,
+        max_gb         INTEGER NOT NULL DEFAULT 1000,
+        min_days       INTEGER NOT NULL DEFAULT 1,
+        max_days       INTEGER NOT NULL DEFAULT 30,
+        sort_order     INTEGER NOT NULL DEFAULT 0,
+        is_active      INTEGER NOT NULL DEFAULT 1,
+        created_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`);
+    }
+
+    if (!tables.has("vpn_test_links")) {
+      await runSafe(`CREATE TABLE IF NOT EXISTS vpn_test_links (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        link       TEXT NOT NULL,
+        is_used    INTEGER NOT NULL DEFAULT 0,
+        used_by    INTEGER,
+        used_at    TEXT,
+        used_date  TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`);
     }
 
@@ -166,6 +210,8 @@ export async function ensureSchema(env) {
         id                INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id           INTEGER NOT NULL,
         product_id        INTEGER NOT NULL,
+        vpn_server_id     INTEGER,
+        vpn_gb            INTEGER NOT NULL DEFAULT 0,
         quantity          INTEGER NOT NULL DEFAULT 1,
         duration_days     INTEGER NOT NULL DEFAULT 0,
         total_price       INTEGER NOT NULL DEFAULT 0,
@@ -313,6 +359,9 @@ export async function ensureSchema(env) {
       "CREATE INDEX IF NOT EXISTS idx_products_active ON products(is_active)",
       "CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id, is_active)",
       "CREATE INDEX IF NOT EXISTS idx_categories_sort ON categories(is_active, sort_order, id)",
+      "CREATE INDEX IF NOT EXISTS idx_vpn_servers_sort ON vpn_servers(is_active, sort_order, id)",
+      "CREATE INDEX IF NOT EXISTS idx_vpn_test_pool ON vpn_test_links(is_used, id ASC)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_vpn_test_daily ON vpn_test_links(used_by, used_date) WHERE used_by IS NOT NULL AND used_date IS NOT NULL",
       "CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, id DESC)",
       "CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id DESC)",
       "CREATE INDEX IF NOT EXISTS idx_orders_archive ON orders(is_archived, archive_batch_id, id DESC)",
@@ -354,9 +403,29 @@ export async function ensureSchema(env) {
       ('referral_text_fa', ''),
       ('referral_text_en', ''),
       ('page_size', '5'),
+      ('vpn_enabled', '1'),
+      ('vpn_test_enabled', '1'),
+      ('vpn_test_info_fa', ''),
+      ('vpn_test_info_en', ''),
       ('maintenance_mode', '0'),
       ('maintenance_fa', ''),
       ('maintenance_en', '')`);
+
+    // Seed two starter VPN servers ONCE when upgrading to VPN support (never re-seeds if admin deletes them)
+    if (!hadVpnTable) {
+      const seeded = await db.prepare("SELECT value FROM settings WHERE key = 'vpn_seeded'").first().catch(() => null);
+      if (!seeded) {
+        const cnt = await db.prepare("SELECT COUNT(*) AS c FROM vpn_servers").first().catch(() => ({ c: 0 }));
+        if ((cnt?.c || 0) === 0) {
+          await runSafe(
+            `INSERT INTO vpn_servers (name_fa, name_en, flag, description_fa, description_en, price_per_gb, price_per_day, base_price, min_gb, max_gb, min_days, max_days, sort_order, is_active) VALUES
+              ('سرور آلمان', 'Germany Server', '🇩🇪', 'سرعت بالا و پینگ پایدار — مناسب وب‌گردی و استریم', 'High speed & low latency', 3000, 0, 0, 1, 1000, 1, 30, 1, 1),
+              ('سرور هلند', 'Netherlands Server', '🇳🇱', 'مناسب دانلود و استفاده روزمره بدون افت سرعت', 'Reliable European server', 3000, 0, 0, 1, 1000, 1, 30, 2, 1)`
+          );
+        }
+        await runSafe("INSERT OR IGNORE INTO settings (key, value) VALUES ('vpn_seeded', '1')");
+      }
+    }
 
     migratedDbs.add(db);
   })();
@@ -1117,7 +1186,7 @@ const EDITABLE_PRODUCT_FIELDS = new Set([
 
 export async function listProducts(env, { activeOnly = true, categoryId = undefined, limit = 50, offset = 0 } = {}) {
   if (!env.DB) return [];
-  const conds = [];
+  const conds = ["COALESCE(p.is_system, 0) = 0"];
   const params = [];
   if (activeOnly) conds.push("p.is_active = 1");
   if (categoryId === 0) {
@@ -1143,7 +1212,7 @@ export async function listProducts(env, { activeOnly = true, categoryId = undefi
 
 export async function countProducts(env, { activeOnly = true, categoryId = undefined } = {}) {
   if (!env.DB) return 0;
-  const conds = [];
+  const conds = ["COALESCE(p.is_system, 0) = 0"];
   const params = [];
   if (activeOnly) conds.push("p.is_active = 1");
   if (categoryId === 0) {
@@ -1370,9 +1439,13 @@ export async function placeOrder(env, { userId, productId, quantity = 1, payment
 export async function getOrder(env, orderId) {
   if (!env.DB || !orderId) return null;
   return env.DB.prepare(
-    `SELECT o.*, p.name_fa, p.name_en, u.first_name, u.username, u.language_code
+    `SELECT o.*,
+            CASE WHEN o.vpn_server_id IS NOT NULL THEN COALESCE(vs.flag || ' ', '🔐 ') || COALESCE(vs.name_fa, 'VPN') ELSE p.name_fa END AS name_fa,
+            CASE WHEN o.vpn_server_id IS NOT NULL THEN COALESCE(vs.flag || ' ', '🔐 ') || COALESCE(vs.name_en, vs.name_fa, 'VPN') ELSE p.name_en END AS name_en,
+            u.first_name, u.username, u.language_code
      FROM orders o
      LEFT JOIN products p ON p.id = o.product_id
+     LEFT JOIN vpn_servers vs ON vs.id = o.vpn_server_id
      LEFT JOIN users u ON u.id = o.user_id
      WHERE o.id = ?`
   )
@@ -1383,9 +1456,12 @@ export async function getOrder(env, orderId) {
 export async function listUserOrders(env, userId, { limit = 5, offset = 0 } = {}) {
   if (!env.DB) return [];
   const { results } = await env.DB.prepare(
-    `SELECT o.*, p.name_fa, p.name_en
+    `SELECT o.*,
+            CASE WHEN o.vpn_server_id IS NOT NULL THEN COALESCE(vs.flag || ' ', '🔐 ') || COALESCE(vs.name_fa, 'VPN') ELSE p.name_fa END AS name_fa,
+            CASE WHEN o.vpn_server_id IS NOT NULL THEN COALESCE(vs.flag || ' ', '🔐 ') || COALESCE(vs.name_en, vs.name_fa, 'VPN') ELSE p.name_en END AS name_en
      FROM orders o
      LEFT JOIN products p ON p.id = o.product_id
+     LEFT JOIN vpn_servers vs ON vs.id = o.vpn_server_id
      WHERE o.user_id = ?
      ORDER BY o.id DESC LIMIT ? OFFSET ?`
   )
@@ -1404,11 +1480,15 @@ export async function countUserOrders(env, userId) {
 
 export async function listOrders(env, { status = null, limit = 10, offset = 0 } = {}) {
   if (!env.DB) return [];
+  const nameSelect = `
+    CASE WHEN o.vpn_server_id IS NOT NULL THEN COALESCE(vs.flag || ' ', '🔐 ') || COALESCE(vs.name_fa, 'VPN') ELSE p.name_fa END AS name_fa,
+    CASE WHEN o.vpn_server_id IS NOT NULL THEN COALESCE(vs.flag || ' ', '🔐 ') || COALESCE(vs.name_en, vs.name_fa, 'VPN') ELSE p.name_en END AS name_en`;
   if (status) {
     const { results } = await env.DB.prepare(
-      `SELECT o.*, p.name_fa, p.name_en, u.first_name, u.username
+      `SELECT o.*, ${nameSelect}, u.first_name, u.username
        FROM orders o
        LEFT JOIN products p ON p.id = o.product_id
+       LEFT JOIN vpn_servers vs ON vs.id = o.vpn_server_id
        LEFT JOIN users u ON u.id = o.user_id
        WHERE o.status = ? AND COALESCE(o.is_archived, 0) = 0
        ORDER BY o.id DESC LIMIT ? OFFSET ?`
@@ -1418,9 +1498,10 @@ export async function listOrders(env, { status = null, limit = 10, offset = 0 } 
     return results || [];
   }
   const { results } = await env.DB.prepare(
-    `SELECT o.*, p.name_fa, p.name_en, u.first_name, u.username
+    `SELECT o.*, ${nameSelect}, u.first_name, u.username
      FROM orders o
      LEFT JOIN products p ON p.id = o.product_id
+     LEFT JOIN vpn_servers vs ON vs.id = o.vpn_server_id
      LEFT JOIN users u ON u.id = o.user_id
      WHERE COALESCE(o.is_archived, 0) = 0
      ORDER BY o.id DESC LIMIT ? OFFSET ?`
@@ -1490,10 +1571,12 @@ export async function cancelOrder(env, orderId, { refundWallet = false } = {}) {
     .first();
   if (!changed) return { ok: false, reason: "invalid_status" };
 
-  // Restore product stock
-  await env.DB.prepare("UPDATE products SET stock = stock + ? WHERE id = ?")
-    .bind(prev.quantity || 1, prev.product_id)
-    .run();
+  // Restore product stock (skip for custom VPN orders)
+  if (!prev.vpn_server_id) {
+    await env.DB.prepare("UPDATE products SET stock = stock + ? WHERE id = ?")
+      .bind(prev.quantity || 1, prev.product_id)
+      .run();
+  }
 
   let refunded = false;
   let balanceAfter = null;
@@ -1553,7 +1636,7 @@ export async function getFullStats(env) {
     env.DB.prepare(
       `SELECT COUNT(*) AS total,
               SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active
-       FROM products`
+       FROM products WHERE COALESCE(is_system, 0) = 0`
     ).first(),
     env.DB.prepare(
       `SELECT COUNT(*) AS total,
@@ -1825,11 +1908,15 @@ export async function restoreArchiveBatch(env, batchId) {
 
 export async function listArchivedOrders(env, { batchId = 0, limit = 6, offset = 0 } = {}) {
   if (!env.DB) return [];
+  const nameSelect = `
+    CASE WHEN o.vpn_server_id IS NOT NULL THEN COALESCE(vs.flag || ' ', '🔐 ') || COALESCE(vs.name_fa, 'VPN') ELSE p.name_fa END AS name_fa,
+    CASE WHEN o.vpn_server_id IS NOT NULL THEN COALESCE(vs.flag || ' ', '🔐 ') || COALESCE(vs.name_en, vs.name_fa, 'VPN') ELSE p.name_en END AS name_en`;
   if (batchId > 0) {
     const { results } = await env.DB.prepare(
-      `SELECT o.*, p.name_fa, p.name_en, u.first_name, u.username
+      `SELECT o.*, ${nameSelect}, u.first_name, u.username
        FROM orders o
        LEFT JOIN products p ON p.id = o.product_id
+       LEFT JOIN vpn_servers vs ON vs.id = o.vpn_server_id
        LEFT JOIN users u ON u.id = o.user_id
        WHERE COALESCE(o.is_archived, 0) = 1 AND o.archive_batch_id = ?
        ORDER BY o.id DESC LIMIT ? OFFSET ?`
@@ -1839,9 +1926,10 @@ export async function listArchivedOrders(env, { batchId = 0, limit = 6, offset =
     return results || [];
   }
   const { results } = await env.DB.prepare(
-    `SELECT o.*, p.name_fa, p.name_en, u.first_name, u.username
+    `SELECT o.*, ${nameSelect}, u.first_name, u.username
      FROM orders o
      LEFT JOIN products p ON p.id = o.product_id
+     LEFT JOIN vpn_servers vs ON vs.id = o.vpn_server_id
      LEFT JOIN users u ON u.id = o.user_id
      WHERE COALESCE(o.is_archived, 0) = 1
      ORDER BY o.id DESC LIMIT ? OFFSET ?`
@@ -1907,6 +1995,389 @@ export async function countArchivedTopups(env, { batchId = 0, photosOnly = false
     `SELECT COUNT(*) AS c FROM topup_requests WHERE COALESCE(is_archived, 0) = 1${photoCond}`
   ).first();
   return row?.c || 0;
+}
+
+// ---------------- VPN Servers, Global Test Link Pool & Orders ----------------
+
+const EDITABLE_VPN_FIELDS = new Set([
+  "name_fa",
+  "name_en",
+  "flag",
+  "description_fa",
+  "description_en",
+  "price_per_gb",
+  "price_per_day",
+  "base_price",
+  "min_gb",
+  "max_gb",
+  "min_days",
+  "max_days",
+  "sort_order",
+]);
+
+export function calcVpnPrice(server, gb, days) {
+  const base = Math.max(0, Number(server?.base_price) || 0);
+  const perGb = Math.max(0, Number(server?.price_per_gb) || 0);
+  const perDay = Math.max(0, Number(server?.price_per_day) || 0);
+  const total = base + perGb * gb + perDay * days;
+  return Number.isSafeInteger(total) && total >= 0 ? total : null;
+}
+
+export async function listVpnServers(env, { activeOnly = false, limit = 50, offset = 0 } = {}) {
+  if (!env.DB) return [];
+  const where = activeOnly ? "WHERE is_active = 1" : "";
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM vpn_servers
+     ${where}
+     ORDER BY sort_order ASC, id ASC
+     LIMIT ? OFFSET ?`
+  )
+    .bind(limit, offset)
+    .all();
+  return results || [];
+}
+
+export async function countVpnServers(env, { activeOnly = false } = {}) {
+  if (!env.DB) return 0;
+  const where = activeOnly ? "WHERE is_active = 1" : "";
+  const row = await env.DB.prepare(`SELECT COUNT(*) AS c FROM vpn_servers ${where}`).first();
+  return row?.c || 0;
+}
+
+export async function getVpnServer(env, id) {
+  if (!env.DB || !id) return null;
+  return env.DB.prepare("SELECT * FROM vpn_servers WHERE id = ?").bind(id).first();
+}
+
+export async function getVpnPoolStats(env, dateKey = iranDateKey()) {
+  if (!env.DB) return { serversTotal: 0, serversActive: 0, availableTests: 0, usedTests: 0, usedToday: 0 };
+  const [sv, lk] = await Promise.all([
+    env.DB.prepare(
+      `SELECT COUNT(*) AS total, SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active FROM vpn_servers`
+    ).first(),
+    env.DB.prepare(
+      `SELECT SUM(CASE WHEN is_used = 0 THEN 1 ELSE 0 END) AS avail,
+              SUM(CASE WHEN is_used = 1 THEN 1 ELSE 0 END) AS used,
+              SUM(CASE WHEN is_used = 1 AND used_date = ? THEN 1 ELSE 0 END) AS today
+       FROM vpn_test_links`
+    )
+      .bind(dateKey)
+      .first(),
+  ]);
+  return {
+    serversTotal: sv?.total || 0,
+    serversActive: sv?.active || 0,
+    availableTests: lk?.avail || 0,
+    usedTests: lk?.used || 0,
+    usedToday: lk?.today || 0,
+  };
+}
+
+export async function createVpnServer(env, data) {
+  if (!env.DB) throw new Error("D1 database (DB) is not bound");
+  const maxRow = await env.DB.prepare("SELECT COALESCE(MAX(sort_order), 0) AS m FROM vpn_servers").first();
+  const order = data.sort_order ?? (maxRow?.m || 0) + 1;
+  const { meta } = await env.DB.prepare(
+    `INSERT INTO vpn_servers
+       (name_fa, name_en, flag, description_fa, description_en, price_per_gb, price_per_day, base_price, min_gb, max_gb, min_days, max_days, sort_order, is_active)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+  )
+    .bind(
+      String(data.name_fa || "").trim() || `سرور ${order}`,
+      String(data.name_en || data.name_fa || "").trim() || `Server ${order}`,
+      String(data.flag || "🌐").trim() || "🌐",
+      String(data.description_fa || ""),
+      String(data.description_en || ""),
+      Math.max(0, Number(data.price_per_gb) || 0),
+      Math.max(0, Number(data.price_per_day) || 0),
+      Math.max(0, Number(data.base_price) || 0),
+      Math.max(VPN_MIN_GB, Math.min(VPN_MAX_GB, Number(data.min_gb) || VPN_MIN_GB)),
+      Math.max(VPN_MIN_GB, Math.min(VPN_MAX_GB, Number(data.max_gb) || VPN_MAX_GB)),
+      Math.max(VPN_MIN_DAYS, Math.min(VPN_MAX_DAYS, Number(data.min_days) || VPN_MIN_DAYS)),
+      Math.max(VPN_MIN_DAYS, Math.min(VPN_MAX_DAYS, Number(data.max_days) || VPN_MAX_DAYS)),
+      order
+    )
+    .run();
+  return meta?.last_row_id;
+}
+
+export async function updateVpnServerField(env, serverId, field, value) {
+  if (!env.DB || !EDITABLE_VPN_FIELDS.has(field)) return false;
+  const { meta } = await env.DB.prepare(`UPDATE vpn_servers SET ${field} = ? WHERE id = ?`)
+    .bind(value, serverId)
+    .run();
+  return Boolean(meta?.changes);
+}
+
+export async function toggleVpnServerActive(env, serverId) {
+  if (!env.DB || !serverId) return null;
+  return env.DB.prepare(
+    `UPDATE vpn_servers
+     SET is_active = CASE WHEN COALESCE(is_active, 0) = 1 THEN 0 ELSE 1 END
+     WHERE id = ?
+     RETURNING *`
+  )
+    .bind(serverId)
+    .first();
+}
+
+export async function deleteVpnServerSafe(env, serverId) {
+  if (!env.DB || !serverId) return { ok: false, reason: "no_db" };
+  const ref = await env.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE vpn_server_id = ?")
+    .bind(serverId)
+    .first();
+  if ((ref?.c || 0) > 0) {
+    return { ok: false, reason: "has_orders", count: ref.c };
+  }
+  const { meta } = await env.DB.prepare("DELETE FROM vpn_servers WHERE id = ?").bind(serverId).run();
+  return meta?.changes ? { ok: true } : { ok: false, reason: "not_found" };
+}
+
+/**
+ * Bulk-inserts test subscription links (1 per line) into the single direct test server pool.
+ * Skips blank lines and exact duplicates already waiting unused in the pool.
+ */
+export async function addVpnTestLinks(env, rawText, maxBatch = 200) {
+  if (!env.DB) return { added: 0, skipped: 0, available: 0 };
+  const lines = String(rawText || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && l.length <= 2000)
+    .slice(0, maxBatch);
+
+  if (!lines.length) {
+    const avail = await countVpnTestLinks(env, { used: false });
+    return { added: 0, skipped: 0, available: avail };
+  }
+
+  const { results: existingRows } = await env.DB.prepare(
+    "SELECT link FROM vpn_test_links WHERE is_used = 0"
+  ).all();
+  const seen = new Set((existingRows || []).map((r) => r.link));
+
+  let added = 0;
+  let skipped = 0;
+  for (const link of lines) {
+    if (seen.has(link)) {
+      skipped++;
+      continue;
+    }
+    seen.add(link);
+    await env.DB.prepare("INSERT INTO vpn_test_links (link, is_used) VALUES (?, 0)")
+      .bind(link)
+      .run();
+    added++;
+  }
+  const available = await countVpnTestLinks(env, { used: false });
+  return { added, skipped, available };
+}
+
+export async function listVpnTestLinks(env, { used = false, limit = 8, offset = 0 } = {}) {
+  if (!env.DB) return [];
+  if (used) {
+    const { results } = await env.DB.prepare(
+      `SELECT l.*, u.first_name, u.username
+       FROM vpn_test_links l
+       LEFT JOIN users u ON u.id = l.used_by
+       WHERE l.is_used = 1
+       ORDER BY l.used_at DESC, l.id DESC
+       LIMIT ? OFFSET ?`
+    )
+      .bind(limit, offset)
+      .all();
+    return results || [];
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM vpn_test_links
+     WHERE is_used = 0
+     ORDER BY id ASC
+     LIMIT ? OFFSET ?`
+  )
+    .bind(limit, offset)
+    .all();
+  return results || [];
+}
+
+export async function countVpnTestLinks(env, { used = false } = {}) {
+  if (!env.DB) return 0;
+  const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM vpn_test_links WHERE is_used = ?")
+    .bind(used ? 1 : 0)
+    .first();
+  return row?.c || 0;
+}
+
+export async function deleteVpnTestLink(env, linkId) {
+  if (!env.DB) return false;
+  const { meta } = await env.DB.prepare("DELETE FROM vpn_test_links WHERE id = ? AND is_used = 0")
+    .bind(linkId)
+    .run();
+  return Boolean(meta?.changes);
+}
+
+export async function clearUnusedVpnTestLinks(env) {
+  if (!env.DB) return 0;
+  const { meta } = await env.DB.prepare("DELETE FROM vpn_test_links WHERE is_used = 0").run();
+  return meta?.changes || 0;
+}
+
+/**
+ * Atomically claims ONE unused test link directly from the global admin test pool (no location picker).
+ * Enforces 1 test per user per day (Iran date YYYY-MM-DD) via pre-check + UNIQUE index `idx_vpn_test_daily`.
+ */
+export async function claimVpnTestLink(env, { userId, dateKey = iranDateKey() }) {
+  if (!env.DB) return { ok: false, reason: "no_db" };
+
+  const existing = await env.DB.prepare(
+    "SELECT id FROM vpn_test_links WHERE used_by = ? AND used_date = ? LIMIT 1"
+  )
+    .bind(userId, dateKey)
+    .first();
+  if (existing) {
+    return { ok: false, reason: "already_claimed_today" };
+  }
+
+  let claimed = null;
+  try {
+    claimed = await env.DB.prepare(
+      `UPDATE vpn_test_links
+       SET is_used = 1, used_by = ?, used_at = CURRENT_TIMESTAMP, used_date = ?
+       WHERE id = (
+         SELECT id FROM vpn_test_links
+         WHERE is_used = 0
+         ORDER BY id ASC
+         LIMIT 1
+       ) AND is_used = 0
+       RETURNING *`
+    )
+      .bind(userId, dateKey)
+      .first();
+  } catch (e) {
+    const msg = String(e?.message || e).toLowerCase();
+    if (msg.includes("unique") || msg.includes("constraint")) {
+      return { ok: false, reason: "already_claimed_today" };
+    }
+    throw e;
+  }
+
+  if (!claimed) {
+    return { ok: false, reason: "empty_pool" };
+  }
+
+  const remaining = await countVpnTestLinks(env, { used: false });
+  return { ok: true, link: claimed.link, linkId: claimed.id, remaining };
+}
+
+async function getOrCreateVpnPlaceholderProductId(env) {
+  const existing = await env.DB.prepare("SELECT id FROM products WHERE is_system = 1 ORDER BY id ASC LIMIT 1").first();
+  if (existing?.id) return existing.id;
+  const { meta } = await env.DB.prepare(
+    `INSERT INTO products (name_fa, name_en, description_fa, description_en, price, image_url, stock, is_active, is_system)
+     VALUES ('سرویس VPN', 'VPN Service', '', '', 0, '', 999999, 0, 1)`
+  ).run();
+  return meta?.last_row_id;
+}
+
+/**
+ * Places a paid VPN order (1..1000 GB, 1..30 days) into `orders` so wallet checkout,
+ * manual approval, manual file/link delivery, referral commission, refunds & archive all work seamlessly.
+ */
+export async function placeVpnOrder(env, { userId, serverId, gb, days, paymentMethod = "manual", nonce = null }) {
+  if (!env.DB) return { ok: false, reason: "no_db" };
+  const method = paymentMethod === "wallet" ? "wallet" : "manual";
+
+  if (nonce) {
+    const dup = await env.DB.prepare("SELECT id FROM orders WHERE nonce = ?").bind(nonce).first();
+    if (dup) return { ok: false, reason: "duplicate", orderId: dup.id };
+  }
+
+  const server = await getVpnServer(env, serverId);
+  if (!server || Number(server.is_active) !== 1) {
+    return { ok: false, reason: "not_found" };
+  }
+
+  const minGb = Math.max(VPN_MIN_GB, Number(server.min_gb) || VPN_MIN_GB);
+  const maxGb = Math.min(VPN_MAX_GB, Math.max(minGb, Number(server.max_gb) || VPN_MAX_GB));
+  const minDays = Math.max(VPN_MIN_DAYS, Number(server.min_days) || VPN_MIN_DAYS);
+  const maxDays = Math.min(VPN_MAX_DAYS, Math.max(minDays, Number(server.max_days) || VPN_MAX_DAYS));
+
+  if (!Number.isInteger(gb) || gb < minGb || gb > maxGb) {
+    return { ok: false, reason: "invalid_gb", minGb, maxGb };
+  }
+  if (!Number.isInteger(days) || days < minDays || days > maxDays) {
+    return { ok: false, reason: "invalid_days", minDays, maxDays };
+  }
+
+  const totalPrice = calcVpnPrice(server, gb, days);
+  if (totalPrice === null) {
+    return { ok: false, reason: "invalid_total" };
+  }
+
+  if (method === "wallet") {
+    const u = await getUser(env, userId);
+    const bal = u?.wallet_balance || 0;
+    if (bal < totalPrice) {
+      return { ok: false, reason: "insufficient_balance", balance: bal, totalPrice, missing: totalPrice - bal };
+    }
+  }
+
+  const placeholderPid = await getOrCreateVpnPlaceholderProductId(env);
+
+  let balanceAfter = null;
+  let walletDeducted = false;
+  if (method === "wallet" && totalPrice > 0) {
+    const wRow = await env.DB.prepare(
+      `UPDATE users SET wallet_balance = wallet_balance - ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND wallet_balance >= ? RETURNING wallet_balance`
+    )
+      .bind(totalPrice, userId, totalPrice)
+      .first();
+    if (!wRow) {
+      const u = await getUser(env, userId);
+      const bal = u?.wallet_balance || 0;
+      return { ok: false, reason: "insufficient_balance", balance: bal, totalPrice, missing: Math.max(0, totalPrice - bal) };
+    }
+    balanceAfter = wRow.wallet_balance;
+    walletDeducted = true;
+  } else if (method === "wallet") {
+    const u = await getUser(env, userId);
+    balanceAfter = u?.wallet_balance || 0;
+  }
+
+  const status = method === "wallet" ? "paid" : "pending";
+  let orderId;
+  try {
+    const ins = await env.DB.prepare(
+      `INSERT INTO orders (user_id, product_id, vpn_server_id, vpn_gb, quantity, duration_days, total_price, payment_method, status, nonce, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
+    )
+      .bind(userId, placeholderPid, server.id, gb, days, totalPrice, method, status, nonce)
+      .run();
+    orderId = ins?.meta?.last_row_id;
+  } catch (e) {
+    if (walletDeducted) {
+      await env.DB.prepare(
+        "UPDATE users SET wallet_balance = wallet_balance + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+      )
+        .bind(totalPrice, userId)
+        .run();
+    }
+    const msg = String(e?.message || e).toLowerCase();
+    if (msg.includes("unique") || msg.includes("constraint")) {
+      return { ok: false, reason: "duplicate" };
+    }
+    throw e;
+  }
+
+  if (walletDeducted) {
+    await env.DB.prepare(
+      `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, ref_id, note)
+       VALUES (?, 'order_payment', ?, ?, ?, ?)`
+    )
+      .bind(userId, -totalPrice, balanceAfter, orderId, `VPN #${orderId} (${gb}GB / ${days}d)`)
+      .run();
+  }
+
+  return { ok: true, orderId, server, gb, days, totalPrice, paymentMethod: method, status, balanceAfter };
 }
 
 // ---------------- Multi-step state ----------------

@@ -50,13 +50,46 @@ CREATE TABLE IF NOT EXISTS products (
   duration_enabled INTEGER NOT NULL DEFAULT 0,   -- 1 = show/apply usage duration (1..30 days)
   duration_days    INTEGER NOT NULL DEFAULT 30,  -- usage duration in days (1..30)
   is_active        INTEGER NOT NULL DEFAULT 1,
+  is_system        INTEGER NOT NULL DEFAULT 0,   -- 1 = internal hidden placeholder (e.g. VPN orders FK)
   created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- VPN servers (for custom volume/duration paid plans) & global instant test server pool
+CREATE TABLE IF NOT EXISTS vpn_servers (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  name_fa        TEXT NOT NULL,
+  name_en        TEXT NOT NULL,
+  flag           TEXT DEFAULT '🌐',
+  description_fa TEXT DEFAULT '',
+  description_en TEXT DEFAULT '',
+  price_per_gb   INTEGER NOT NULL DEFAULT 3000,
+  price_per_day  INTEGER NOT NULL DEFAULT 0,
+  base_price     INTEGER NOT NULL DEFAULT 0,
+  min_gb         INTEGER NOT NULL DEFAULT 1,
+  max_gb         INTEGER NOT NULL DEFAULT 1000,
+  min_days       INTEGER NOT NULL DEFAULT 1,
+  max_days       INTEGER NOT NULL DEFAULT 30,
+  sort_order     INTEGER NOT NULL DEFAULT 0,
+  is_active      INTEGER NOT NULL DEFAULT 1,
+  created_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS vpn_test_links (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  link       TEXT NOT NULL,
+  is_used    INTEGER NOT NULL DEFAULT 0,
+  used_by    INTEGER,
+  used_at    TEXT,
+  used_date  TEXT,                               -- YYYY-MM-DD (IRST UTC+03:30) for 1/day/user guard
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS orders (
   id                INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id           INTEGER NOT NULL,           -- Telegram user ID
   product_id        INTEGER NOT NULL,
+  vpn_server_id     INTEGER,                    -- nullable: set for VPN orders
+  vpn_gb            INTEGER NOT NULL DEFAULT 0, -- 1..1000 for VPN orders
   quantity          INTEGER NOT NULL DEFAULT 1,
   duration_days     INTEGER NOT NULL DEFAULT 0, -- snapshot of product duration (0 = none, 1..30)
   total_price       INTEGER NOT NULL DEFAULT 0,
@@ -152,6 +185,9 @@ CREATE INDEX IF NOT EXISTS idx_users_active ON users(is_blocked, is_banned);
 CREATE INDEX IF NOT EXISTS idx_products_active ON products(is_active);
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_categories_sort ON categories(is_active, sort_order, id);
+CREATE INDEX IF NOT EXISTS idx_vpn_servers_sort ON vpn_servers(is_active, sort_order, id);
+CREATE INDEX IF NOT EXISTS idx_vpn_test_pool ON vpn_test_links(is_used, id ASC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vpn_test_daily ON vpn_test_links(used_by, used_date) WHERE used_by IS NOT NULL AND used_date IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_archive ON orders(is_archived, archive_batch_id, id DESC);
@@ -190,6 +226,10 @@ INSERT OR IGNORE INTO settings (key, value) VALUES
   ('referral_text_fa', ''),
   ('referral_text_en', ''),
   ('page_size', '5'),
+  ('vpn_enabled', '1'),
+  ('vpn_test_enabled', '1'),
+  ('vpn_test_info_fa', ''),
+  ('vpn_test_info_en', ''),
   ('maintenance_mode', '0'),
   ('maintenance_fa', ''),
   ('maintenance_en', '');

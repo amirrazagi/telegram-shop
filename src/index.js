@@ -53,6 +53,7 @@ import {
   startTopupReceiptStep,
 } from "./views.js";
 import { handleAdminCallback, handleAdminStateMessage, showAdminPanel } from "./admin.js";
+import { handleVpnUserCallback, handleVpnUserStateMessage, showVpnHome } from "./vpn.js";
 
 /**
  * Map legacy v1 callback_data strings so buttons on older messages already
@@ -161,6 +162,8 @@ export async function handleMessage(env, msg) {
   }
 
   if (userRow) {
+    const handledVpn = await handleVpnUserStateMessage(env, settings, msg, userRow, lang);
+    if (handledVpn) return;
     const handledUser = await handleUserStateMessage(env, settings, msg, userRow, lang);
     if (handledUser) return;
   }
@@ -169,6 +172,11 @@ export async function handleMessage(env, msg) {
 
   if (parsed?.cmd === "/lang") {
     await sendMessage(env, chatId, `${t("fa", "choose_lang")}\n\n${t("en", "choose_lang")}`, langKeyboard());
+    return;
+  }
+
+  if (parsed?.cmd === "/vpn") {
+    await showVpnHome(env, settings, chatId, lang, from.id);
     return;
   }
 
@@ -281,6 +289,11 @@ export async function handleCallback(env, cb) {
     // Admin panel & actions
     if (data === "menu:admin" || data.startsWith("adm:")) {
       return await handleAdminCallback(env, settings, cb, lang, data, answerCb);
+    }
+
+    // VPN section & instant per-server test link claims (custom toasts inside handler)
+    if (data === "menu:vpn" || data.startsWith("vpn:") || data.startsWith("vpnb:")) {
+      return await handleVpnUserCallback(env, settings, cb, userRow, lang, data, answerCb);
     }
 
     // Order confirmation (custom toast messages inside handler)
