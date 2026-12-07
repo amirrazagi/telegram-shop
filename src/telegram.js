@@ -188,6 +188,24 @@ export async function notifyUserPhoto(env, userId, photo, caption, extra = {}) {
 }
 
 /**
+ * Copies any message (text, document/file, photo, video, audio, voice, animation, etc.)
+ * to a user without showing the "Forwarded from" header, tracking blocked users.
+ */
+export async function copyMessageToUser(env, toUserId, fromChatId, messageId, extra = {}) {
+  const res = await tg(env, "copyMessage", {
+    chat_id: toUserId,
+    from_chat_id: fromChatId,
+    message_id: messageId,
+    ...extra,
+  });
+  if (isBlockedTelegramError(res)) {
+    await markUserBlocked(env, toUserId);
+    return { ok: false, blocked: true, res };
+  }
+  return { ok: Boolean(res?.ok), blocked: false, res };
+}
+
+/**
  * Ensures answerCallbackQuery is called AT MOST ONCE per callback_query (fixes duplicate answer bug).
  */
 export function createCallbackAnswerer(env, callbackQueryId) {

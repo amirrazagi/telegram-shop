@@ -33,6 +33,8 @@ const ORDER_V2_COLUMNS = [
   ["nonce", "TEXT"],
   ["referral_rewarded", "INTEGER NOT NULL DEFAULT 0"],
   ["refunded", "INTEGER NOT NULL DEFAULT 0"],
+  ["delivery_count", "INTEGER NOT NULL DEFAULT 0"],
+  ["delivered_at", "TEXT"],
   ["updated_at", "TEXT"],
 ];
 
@@ -127,6 +129,8 @@ export async function ensureSchema(env) {
         nonce             TEXT,
         referral_rewarded INTEGER NOT NULL DEFAULT 0,
         refunded          INTEGER NOT NULL DEFAULT 0,
+        delivery_count    INTEGER NOT NULL DEFAULT 0,
+        delivered_at      TEXT,
         created_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at        TEXT DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id),
@@ -1148,6 +1152,20 @@ export async function approveOrder(env, orderId) {
   if (!updated) return { ok: false, reason: "invalid_status" };
   const full = await getOrder(env, orderId);
   return { ok: true, order: full };
+}
+
+export async function recordOrderDelivery(env, orderId) {
+  if (!env.DB || !orderId) return null;
+  return env.DB.prepare(
+    `UPDATE orders
+     SET delivery_count = COALESCE(delivery_count, 0) + 1,
+         delivered_at = CURRENT_TIMESTAMP,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?
+     RETURNING id, delivery_count, delivered_at`
+  )
+    .bind(orderId)
+    .first();
 }
 
 export async function cancelOrder(env, orderId, { refundWallet = false } = {}) {

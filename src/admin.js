@@ -30,6 +30,7 @@ import {
   listTopupRequests,
   listUsers,
   listWalletTransactions,
+  recordOrderDelivery,
   reviewTopupRequest,
   searchUsers,
   setSetting,
@@ -50,7 +51,7 @@ import {
   supportHandle,
   validateSettingInput,
 } from "./settings-schema.js";
-import { notifyUser, notifyUserPhoto, renderPhotoView, renderView, sendMessage } from "./telegram.js";
+import { copyMessageToUser, notifyUser, notifyUserPhoto, renderPhotoView, renderView, sendMessage } from "./telegram.js";
 import {
   esc,
   extractPhotoFileId,
@@ -277,7 +278,7 @@ async function showAdminOrders(env, settings, chatId, lang, filterCode = "a", pa
 
   const iconMap = { pending: "⏳", paid: "✅", cancelled: "❌" };
   for (const o of orders) {
-    const ic = iconMap[o.status] || "⏳";
+    const ic = o.status === "paid" && (o.delivery_count || 0) > 0 ? "📬" : iconMap[o.status] || "⏳";
     rows.push([
       {
         text: `${ic} #${o.id} ${truncate(productName(o, lang), 18)} ×${o.quantity || 1} — ${fmtPrice(o.total_price)}`,
@@ -311,6 +312,11 @@ async function showAdminOrderDetail(env, settings, chatId, lang, orderId, source
     );
   }
   const cur = esc(currencyLabel(settings, lang));
+  const delivCount = o.delivery_count || 0;
+  const deliveryLine =
+    delivCount > 0
+      ? t(lang, "order_delivered_line", { count: delivCount, date: formatShortDate(o.delivered_at || o.updated_at) })
+      : "";
   const text = t(lang, "admin_order_detail", {
     id: o.id,
     status: statusLabel(lang, o.status),
@@ -322,14 +328,22 @@ async function showAdminOrderDetail(env, settings, chatId, lang, orderId, source
     currency: cur,
     method: payMethodLabel(lang, o.payment_method),
     date: formatShortDate(o.created_at),
+    delivery_line: deliveryLine,
     refund_line: o.refunded ? t(lang, "order_refunded_line") : "",
   });
 
   const rows = [];
   if (o.status === "pending") {
+    rows.push([{ text: t(lang, "btn_approve_and_deliver"), callback_data: `adm:opayd:${o.id}` }]);
     rows.push([{ text: t(lang, "btn_approve_order"), callback_data: `adm:opay:${o.id}` }]);
     rows.push([{ text: t(lang, "btn_cancel_order"), callback_data: `adm:ocan:${o.id}` }]);
   } else if (o.status === "paid") {
+    rows.push([
+      {
+        text: t(lang, delivCount > 0 ? "btn_deliver_more" : "btn_deliver_order"),
+        callback_data: `adm:odel:${o.id}`,
+      },
+    ]);
     if (!o.refunded && o.total_price > 0) {
       rows.push([{ text: t(lang, "btn_cancel_refund"), callback_data: `adm:ocanr:${o.id}` }]);
     }
@@ -421,10 +435,13 @@ async function showAdminTopupDetail(env, settings, chatId, lang, topupId, source
 
   const rows = [];
   if (req.status === "pending") {
+    rows.push([{ text: t(lang, "btn_approve_topup_deliver"), callback_data: `adm:tappd:${req.id}` }]);
     rows.push([
       { text: t(lang, "btn_approve_topup"), callback_data: `adm:tapp:${req.id}` },
       { text: t(lang, "btn_reject_topup"), callback_data: `adm:trej:${req.id}` },
     ]);
+  } else if (req.status === "approved") {
+    rows.push([{ text: t(lang, "btn_send_user_file"), callback_data: `adm:usend:${req.user_id}:t:${req.id}` }]);
   }
   rows.push([
     { text: "👤", callback_data: `adm:u:${req.user_id}` },
@@ -508,6 +525,7 @@ async function showAdminUserDetail(env, settings, chatId, lang, targetId, source
       { text: t(lang, "btn_credit_wallet"), callback_data: `adm:uadd:${u.id}` },
       { text: t(lang, "btn_debit_wallet"), callback_data: `adm:usub:${u.id}` },
     ],
+    [{ text: t(lang, "btn_send_user_file"), callback_data: `adm:usend:${u.id}:u:0` }],
     [{ text: t(lang, "btn_user_tx"), callback_data: `adm:utx:${u.id}:0` }],
   ];
   if (!isAdmin(u.id, env)) {
@@ -582,6 +600,67 @@ async function showSettingsGroup(env, settings, chatId, lang, groupId, sourceMsg
 
   rows.push([{ text: t(lang, "back"), callback_data: "adm:set" }]);
   return renderView(env, chatId, sourceMsg, lines.join("\n"), kb(rows));
+}
+
+// ---------------- Manual Product / File Delivery ----------------
+
+async function startDeliverFlow(env, chatId, adminId, lang, sourceMsg, opts) {
+  const {
+    targetId,
+    targetName = "",
+    targetUsername = "",
+    orderId = null,
+    productFa = "",
+    productEn = "",
+    qty = 1,
+    topupId = null,
+    backCb = "menu:admin",
+  } = opts;
+
+  await setState(env, adminId, "admin_deliver", 0, {
+    targetId,
+    orderId,
+    productFa,
+    productEn,
+    backCb,
+    sentCount: 0,
+    headerSent: false,
+  });
+
+  const customer = userLink(targetId, targetName, targetUsername);
+  const text = orderId
+    ? t(lang, "deliver_order_prompt", {
+        id: orderId,
+        customer,
+        user_id: targetId,
+        product: esc(productName({ name_fa: productFa, name_en: productEn }, lang)),
+        qty,
+      })
+    : t(lang, "deliver_user_prompt", {
+        customer,
+        user_id: targetId,
+        ref_line: topupId ? t(lang, "deliver_topup_ref_line", { id: topupId }) : "",
+      });
+
+  return renderView(env, chatId, sourceMsg, text, kb([[{ text: t(lang, "cancel"), callback_data: "adm:deldone" }]]));
+}
+
+async function returnToBackView(env, settings, chatId, lang, backCb, sourceMsg) {
+  if (typeof backCb === "string") {
+    if (backCb.startsWith("adm:o:")) {
+      const id = parsePositiveId(backCb.slice("adm:o:".length));
+      if (id) return showAdminOrderDetail(env, settings, chatId, lang, id, sourceMsg);
+    }
+    if (backCb.startsWith("adm:t:")) {
+      const id = parsePositiveId(backCb.slice("adm:t:".length));
+      if (id) return showAdminTopupDetail(env, settings, chatId, lang, id, sourceMsg);
+    }
+    if (backCb.startsWith("adm:u:")) {
+      const uid = parsePositiveId(backCb.slice("adm:u:".length));
+      if (uid) return showAdminUserDetail(env, settings, chatId, lang, uid, sourceMsg);
+    }
+  }
+  return showAdminPanel(env, settings, chatId, lang, sourceMsg);
 }
 
 // ---------------- Safe Batched Broadcast ----------------
@@ -791,8 +870,9 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
     return showAdminOrderDetail(env, settings, chatId, lang, id, sourceMsg);
   }
 
-  if (data.startsWith("adm:opay:")) {
-    const id = parsePositiveId(data.slice("adm:opay:".length));
+  if (data.startsWith("adm:opay:") || data.startsWith("adm:opayd:")) {
+    const openDeliver = data.startsWith("adm:opayd:");
+    const id = parsePositiveId(data.split(":")[2]);
     if (!id) {
       await answerCb();
       return;
@@ -825,7 +905,43 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
     const comm = await awardReferralCommission(env, settings, o.id);
     if (comm) await sendReferralCommissionNotification(env, settings, comm);
 
+    if (openDeliver) {
+      return startDeliverFlow(env, chatId, from.id, lang, sourceMsg, {
+        targetId: o.user_id,
+        targetName: o.first_name,
+        targetUsername: o.username,
+        orderId: o.id,
+        productFa: o.name_fa || "",
+        productEn: o.name_en || "",
+        qty: o.quantity || 1,
+        backCb: `adm:o:${o.id}`,
+      });
+    }
     return showAdminOrderDetail(env, settings, chatId, lang, id, sourceMsg);
+  }
+
+  if (data.startsWith("adm:odel:")) {
+    const id = parsePositiveId(data.slice("adm:odel:".length));
+    const o = id ? await getOrder(env, id) : null;
+    if (!o) {
+      await answerCb(t(lang, "unknown_action"), true);
+      return showAdminOrders(env, settings, chatId, lang, "a", 0, sourceMsg);
+    }
+    if (o.status !== "paid") {
+      await answerCb(t(lang, "order_already_processed"), true);
+      return showAdminOrderDetail(env, settings, chatId, lang, id, sourceMsg);
+    }
+    await answerCb();
+    return startDeliverFlow(env, chatId, from.id, lang, sourceMsg, {
+      targetId: o.user_id,
+      targetName: o.first_name,
+      targetUsername: o.username,
+      orderId: o.id,
+      productFa: o.name_fa || "",
+      productEn: o.name_en || "",
+      qty: o.quantity || 1,
+      backCb: `adm:o:${o.id}`,
+    });
   }
 
   if (data.startsWith("adm:ocan:") || data.startsWith("adm:ocanr:") || data.startsWith("adm:ocann:")) {
@@ -877,8 +993,9 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
     return showAdminTopupDetail(env, settings, chatId, lang, id, sourceMsg);
   }
 
-  if (data.startsWith("adm:tapp:") || data.startsWith("adm:trej:")) {
-    const approve = data.startsWith("adm:tapp:");
+  if (data.startsWith("adm:tapp:") || data.startsWith("adm:tappd:") || data.startsWith("adm:trej:")) {
+    const openDeliver = data.startsWith("adm:tappd:");
+    const approve = openDeliver || data.startsWith("adm:tapp:");
     const id = parsePositiveId(data.split(":")[2]);
     if (!id) {
       await answerCb();
@@ -908,7 +1025,47 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
         });
     await notifyUser(env, res.request.user_id, uMsg, kb([[{ text: t(uLang, "wallet"), callback_data: "menu:wallet" }]]));
 
+    if (openDeliver) {
+      const targetUser = await getUser(env, res.request.user_id);
+      return startDeliverFlow(env, chatId, from.id, lang, sourceMsg, {
+        targetId: res.request.user_id,
+        targetName: targetUser?.first_name || "",
+        targetUsername: targetUser?.username || "",
+        topupId: id,
+        backCb: `adm:t:${id}`,
+      });
+    }
     return showAdminTopupDetail(env, settings, chatId, lang, id, sourceMsg);
+  }
+
+  if (data.startsWith("adm:usend:")) {
+    const parts = data.split(":");
+    const uid = parsePositiveId(parts[2]);
+    const src = parts[3] || "u";
+    const refId = parsePositiveId(parts[4]);
+    const u = uid ? await getUser(env, uid) : null;
+    if (!u) {
+      await answerCb(t(lang, "search_user_empty"), true);
+      return showAdminUsers(env, settings, chatId, lang, 0, sourceMsg);
+    }
+    await answerCb();
+    const backCb = src === "t" && refId ? `adm:t:${refId}` : `adm:u:${u.id}`;
+    return startDeliverFlow(env, chatId, from.id, lang, sourceMsg, {
+      targetId: u.id,
+      targetName: u.first_name || "",
+      targetUsername: u.username || "",
+      topupId: src === "t" ? refId : null,
+      backCb,
+    });
+  }
+
+  if (data === "adm:deldone") {
+    const st = await getState(env, from.id);
+    const backCb = st?.state === "admin_deliver" ? st.data?.backCb : "menu:admin";
+    const count = st?.state === "admin_deliver" ? st.data?.sentCount || 0 : 0;
+    await clearState(env, from.id);
+    await answerCb(count > 0 ? t(lang, "deliver_done_toast", { count }) : t(lang, "cancelled"));
+    return returnToBackView(env, settings, chatId, lang, backCb, sourceMsg);
   }
 
   // ---- Users & Wallet ----
@@ -1078,6 +1235,7 @@ export async function handleAdminStateMessage(env, settings, msg, lang) {
     "edit_setting",
     "user_search",
     "wallet_adjust",
+    "admin_deliver",
     "broadcast_compose",
     "broadcast_ready",
   ]);
@@ -1325,6 +1483,84 @@ export async function handleAdminStateMessage(env, settings, msg, lang) {
     );
 
     await showAdminUserDetail(env, settings, chatId, lang, targetId, null);
+    return true;
+  }
+
+  // ---- Manual Product / File Delivery ----
+  if (stateRow.state === "admin_deliver") {
+    const d = stateRow.data || {};
+    const targetId = d.targetId;
+    if (!targetId || !msg.message_id) {
+      await clearState(env, from.id);
+      return true;
+    }
+
+    let headerSent = Boolean(d.headerSent);
+    if (!headerSent) {
+      const targetUser = await getUser(env, targetId);
+      const uLang = targetUser?.language_code === "en" ? "en" : "fa";
+      const headerText = d.orderId
+        ? t(uLang, "deliver_order_user_header", {
+            id: d.orderId,
+            product: esc(productName({ name_fa: d.productFa, name_en: d.productEn }, uLang)),
+          })
+        : t(uLang, "deliver_direct_user_header");
+      const hRes = await notifyUser(env, targetId, headerText);
+      if (hRes.blocked) {
+        await clearState(env, from.id);
+        await sendMessage(
+          env,
+          chatId,
+          t(lang, "deliver_failed_blocked"),
+          kb([[{ text: t(lang, "back"), callback_data: d.backCb || "menu:admin" }]])
+        );
+        return true;
+      }
+      if (hRes.ok) headerSent = true;
+    }
+
+    const copied = await copyMessageToUser(env, targetId, chatId, msg.message_id);
+    if (copied.blocked) {
+      await clearState(env, from.id);
+      await sendMessage(
+        env,
+        chatId,
+        t(lang, "deliver_failed_blocked"),
+        kb([[{ text: t(lang, "back"), callback_data: d.backCb || "menu:admin" }]])
+      );
+      return true;
+    }
+    if (!copied.ok) {
+      const reason = esc(truncate(copied.res?.description || "error", 120));
+      const count = d.sentCount || 0;
+      await setState(env, from.id, "admin_deliver", 0, { ...d, headerSent });
+      await sendMessage(
+        env,
+        chatId,
+        t(lang, "deliver_failed_other", { reason }),
+        kb([
+          [
+            {
+              text: count > 0 ? t(lang, "deliver_done_btn", { count }) : t(lang, "cancel"),
+              callback_data: "adm:deldone",
+            },
+          ],
+        ])
+      );
+      return true;
+    }
+
+    const nextCount = (d.sentCount || 0) + 1;
+    if (d.orderId) {
+      await recordOrderDelivery(env, d.orderId);
+    }
+    await setState(env, from.id, "admin_deliver", 0, { ...d, headerSent: true, sentCount: nextCount });
+    await sendMessage(
+      env,
+      chatId,
+      t(lang, "deliver_item_sent", { count: nextCount }),
+      kb([[{ text: t(lang, "deliver_done_btn", { count: nextCount }), callback_data: "adm:deldone" }]])
+    );
     return true;
   }
 
