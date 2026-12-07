@@ -317,23 +317,14 @@ export async function handleCallback(env, cb) {
     if (data === "menu:lang") {
       return await renderView(env, chatId, sourceMsg, `${t("fa", "choose_lang")}\n\n${t("en", "choose_lang")}`, langKeyboard());
     }
-    if (data === "menu:shop") return await showShop(env, settings, chatId, lang, 0, sourceMsg);
-    if (data.startsWith("shop:p:")) {
-      return await showShop(env, settings, chatId, lang, parsePage(data.slice("shop:p:".length)), sourceMsg);
-    }
-    if (data.startsWith("shop:cp:")) {
-      return await showShop(env, settings, chatId, lang, 0, sourceMsg, {
-        catPage: parsePage(data.slice("shop:cp:".length)),
-      });
-    }
-    if (data.startsWith("shop:all:")) {
-      return await showShopAllProducts(env, settings, chatId, lang, parsePage(data.slice("shop:all:".length)), sourceMsg);
-    }
-    if (data.startsWith("shop:cat:")) {
-      const parts = data.split(":");
-      const catId = parsePage(parts[2]);
-      const page = parsePage(parts[3]);
-      return await showShopCategory(env, settings, chatId, lang, catId, page, sourceMsg);
+    if (
+      data === "menu:shop" ||
+      data.startsWith("shop:p:") ||
+      data.startsWith("shop:cp:") ||
+      data.startsWith("shop:all:") ||
+      data.startsWith("shop:cat:")
+    ) {
+      return await showVpnHome(env, settings, chatId, lang, from.id, sourceMsg);
     }
     if (data.startsWith("prod:")) {
       const id = parsePositiveId(data.slice("prod:".length));
