@@ -75,13 +75,15 @@ CREATE TABLE IF NOT EXISTS vpn_servers (
 );
 
 CREATE TABLE IF NOT EXISTS vpn_test_links (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  link       TEXT NOT NULL,
-  is_used    INTEGER NOT NULL DEFAULT 0,
-  used_by    INTEGER,
-  used_at    TEXT,
-  used_date  TEXT,                               -- YYYY-MM-DD (IRST UTC+03:30) for 1/day/user guard
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  server_id         INTEGER,                    -- NULL = shared pool for all VPN servers; <id> = dedicated server pool
+  link              TEXT NOT NULL,
+  is_used           INTEGER NOT NULL DEFAULT 0,
+  used_by           INTEGER,
+  used_at           TEXT,
+  used_date         TEXT,                       -- YYYY-MM-DD (IRST UTC+03:30) for 1/day/server guard
+  claimed_server_id INTEGER,                    -- 0 = direct, or vpn_servers.id claimed by user
+  created_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS orders (
@@ -186,8 +188,8 @@ CREATE INDEX IF NOT EXISTS idx_products_active ON products(is_active);
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_categories_sort ON categories(is_active, sort_order, id);
 CREATE INDEX IF NOT EXISTS idx_vpn_servers_sort ON vpn_servers(is_active, sort_order, id);
-CREATE INDEX IF NOT EXISTS idx_vpn_test_pool ON vpn_test_links(is_used, id ASC);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_vpn_test_daily ON vpn_test_links(used_by, used_date) WHERE used_by IS NOT NULL AND used_date IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_vpn_test_pool_v2 ON vpn_test_links(is_used, server_id, id ASC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vpn_test_daily_srv ON vpn_test_links(used_by, used_date, claimed_server_id) WHERE used_by IS NOT NULL AND used_date IS NOT NULL AND claimed_server_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_archive ON orders(is_archived, archive_batch_id, id DESC);

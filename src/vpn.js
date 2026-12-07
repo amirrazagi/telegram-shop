@@ -1,6 +1,7 @@
 // VPN section: custom volume (1..1000 GB) & duration (1..30 days) paid plans
-// + direct 1-tap global test server delivery (NO location/server picker — instant FIFO from admin pool, 1/day/user)
-// + Admin Panel management for both paid VPN servers and the direct test link memory pool.
+// + Auto-synced "Get Test Server" list (automatically mirrors every active server from Buy VPN)
+//   delivering ONLY admin-uploaded one-time links from memory (`vpn_test_links`: server-dedicated first,
+//   then automatic fallback to the shared test pool `server_id IS NULL`), 1 test/server/day per user.
 
 import { t } from "./i18n.js";
 import {
@@ -112,7 +113,7 @@ function chunkButtons(items, perRow = 4) {
 }
 
 // ============================================================
-// BUYER-FACING VPN VIEWS & INSTANT DIRECT TEST CLAIM
+// BUYER-FACING VPN & AUTO-SYNCED TEST SERVER VIEWS
 // ============================================================
 
 export async function showVpnHome(env, settings, chatId, lang, _userId = null, sourceMsg = null) {
@@ -124,10 +125,6 @@ export async function showVpnHome(env, settings, chatId, lang, _userId = null, s
   const cur = currencyLabel(settings, lang);
   const rows = [];
 
-  if (testEnabled) {
-    rows.push([{ text: t(lang, "vpn_direct_test_btn"), callback_data: "vpn:test" }]);
-  }
-
   for (const s of servers) {
     rows.push([
       {
@@ -137,10 +134,10 @@ export async function showVpnHome(env, settings, chatId, lang, _userId = null, s
     ]);
   }
 
-  rows.push([
-    { text: t(lang, "shop"), callback_data: "menu:shop" },
-    { text: t(lang, "back"), callback_data: "menu:main" },
-  ]);
+  if (testEnabled) {
+    rows.push([{ text: t(lang, "vpn_direct_test_btn"), callback_data: "vpn:tests" }]);
+  }
+  rows.push([{ text: t(lang, "back"), callback_data: "menu:main" }]);
 
   const text = servers.length
     ? t(lang, "vpn_home_title")
@@ -148,7 +145,64 @@ export async function showVpnHome(env, settings, chatId, lang, _userId = null, s
   return renderView(env, chatId, sourceMsg, text, kb(rows));
 }
 
-export async function showVpnServer(env, settings, chatId, lang, serverId, sourceMsg = null) {
+/**
+ * Automatically lists every active server from `vpn_servers` ("Buy VPN") inside "Get Test Server",
+ * so the admin never has to enter servers twice. Each button pulls instantly from admin memory:
+ * dedicated server links first, then automatic fallback to the shared test pool.
+ */
+export async function showVpnTestHub(env, settings, chatId, lang, userId, sourceMsg = null) {
+  if (settings.vpn_enabled === "0") {
+    return renderView(env, chatId, sourceMsg, t(lang, "vpn_disabled"), backKeyboard(lang));
+  }
+  if (settings.vpn_test_enabled === "0") {
+    return renderView(env, chatId, sourceMsg, t(lang, "vpn_test_disabled_toast"), backKeyboard(lang));
+  }
+
+  const today = iranDateKey();
+  const [servers, sharedAvail] = await Promise.all([
+    listVpnServers(env, { activeOnly: true, userId, dateKey: today, limit: 30, offset: 0 }),
+    countVpnTestLinks(env, { serverId: 0, used: false }),
+  ]);
+
+  const rows = [];
+  if (!servers.length) {
+    if (sharedAvail > 0) {
+      rows.push([{ text: t(lang, "vpn_get_test_btn", { count: fmtPrice(sharedAvail) }), callback_data: "vpn:test:0" }]);
+      rows.push([{ text: t(lang, "back"), callback_data: "menu:main" }]);
+      return renderView(env, chatId, sourceMsg, t(lang, "vpn_tests_hub_title"), kb(rows));
+    }
+    rows.push([{ text: t(lang, "back"), callback_data: "menu:main" }]);
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      `${t(lang, "vpn_tests_hub_title")}\n\n${t(lang, "vpn_test_pool_empty")}`,
+      kb(rows)
+    );
+  }
+
+  for (const s of servers) {
+    const effectiveAvail = (s.dedicated_tests || 0) + sharedAvail;
+    const claimed = Number(s.claimed_today) === 1;
+    const tag = claimed
+      ? t(lang, "vpn_test_tag_claimed")
+      : effectiveAvail > 0
+        ? t(lang, "vpn_test_tag_avail", { count: fmtPrice(effectiveAvail) })
+        : t(lang, "vpn_test_tag_empty");
+    rows.push([
+      {
+        text: `${truncate(vpnServerTitle(s, lang), 22)} — ${tag}`,
+        callback_data: `vpn:test:${s.id}`,
+      },
+    ]);
+  }
+
+  rows.push([{ text: t(lang, "vpn_menu_btn"), callback_data: "menu:vpn" }]);
+  rows.push([{ text: t(lang, "back"), callback_data: "menu:main" }]);
+  return renderView(env, chatId, sourceMsg, t(lang, "vpn_tests_hub_title"), kb(rows));
+}
+
+export async function showVpnServer(env, settings, chatId, lang, userId, serverId, sourceMsg = null) {
   const s = await getVpnServer(env, serverId);
   if (!s || Number(s.is_active) !== 1) {
     return renderView(
@@ -171,10 +225,29 @@ export async function showVpnServer(env, settings, chatId, lang, serverId, sourc
     t(lang, "vpn_range_days_line", { min: minDays, max: maxDays }),
   ];
 
-  const rows = [
-    [{ text: t(lang, "vpn_buy_btn"), callback_data: `vpn:gb:${s.id}` }],
-    [{ text: t(lang, "back"), callback_data: "menu:vpn" }],
-  ];
+  const rows = [[{ text: t(lang, "vpn_buy_btn"), callback_data: `vpn:gb:${s.id}` }]];
+
+  if (settings.vpn_test_enabled !== "0") {
+    const sharedAvail = await countVpnTestLinks(env, { serverId: 0, used: false });
+    const effectiveAvail = (s.dedicated_tests || 0) + sharedAvail;
+    const today = iranDateKey();
+    const claimedRow = userId
+      ? await env.DB?.prepare(
+          "SELECT id FROM vpn_test_links WHERE used_by = ? AND used_date = ? AND COALESCE(claimed_server_id, 0) = ? LIMIT 1"
+        )
+          .bind(userId, today, s.id)
+          .first()
+      : null;
+    const label = claimedRow
+      ? t(lang, "vpn_get_test_claimed_btn")
+      : effectiveAvail > 0
+        ? t(lang, "vpn_get_test_btn", { count: fmtPrice(effectiveAvail) })
+        : t(lang, "vpn_get_test_empty_btn");
+    lines.push(t(lang, "vpn_test_avail_line", { count: fmtPrice(effectiveAvail) }));
+    rows.push([{ text: label, callback_data: `vpn:test:${s.id}` }]);
+  }
+
+  rows.push([{ text: t(lang, "back"), callback_data: "menu:vpn" }]);
   return renderView(env, chatId, sourceMsg, lines.join("\n"), kb(rows));
 }
 
@@ -288,11 +361,7 @@ export async function showVpnConfirm(env, settings, chatId, lang, userRow, serve
   return renderView(env, chatId, sourceMsg, lines.join("\n"), kb(rows));
 }
 
-/**
- * 1-tap instant test server delivery — NO location, NO country, NO server selection.
- * Directly pulls the oldest unused link from the admin's global pool (1 per user per day).
- */
-async function handleClaimVpnTest(env, settings, chatId, lang, from, answerCb) {
+async function handleClaimVpnTest(env, settings, chatId, lang, from, serverId, answerCb) {
   if (settings.vpn_enabled === "0") {
     await answerCb(t(lang, "vpn_disabled"), true);
     return;
@@ -302,10 +371,14 @@ async function handleClaimVpnTest(env, settings, chatId, lang, from, answerCb) {
     return;
   }
 
-  const res = await claimVpnTestLink(env, { userId: from.id, dateKey: iranDateKey() });
+  const res = await claimVpnTestLink(env, { serverId, userId: from.id, dateKey: iranDateKey() });
   if (!res.ok) {
     if (res.reason === "already_claimed_today") {
       await answerCb(t(lang, "vpn_test_already_today"), true);
+      return;
+    }
+    if (res.reason === "not_found") {
+      await answerCb(t(lang, "vpn_server_not_found"), true);
       return;
     }
     await answerCb(t(lang, "vpn_test_pool_empty"), true);
@@ -319,32 +392,36 @@ async function handleClaimVpnTest(env, settings, chatId, lang, from, answerCb) {
       ? (settings.vpn_test_info_en || settings.vpn_test_info_fa || "").trim()
       : (settings.vpn_test_info_fa || settings.vpn_test_info_en || "").trim();
   const infoBlock = infoRaw ? `\n\nℹ️ ${esc(infoRaw)}` : "";
+  const serverLine = res.server
+    ? `${t(lang, "vpn_test_server_line", { server: esc(vpnServerTitle(res.server, lang)) })}\n`
+    : "";
   const text = t(lang, "vpn_test_delivered_msg", {
+    server_line: serverLine,
     link: esc(res.link),
     info: infoBlock,
   });
 
-  // Fresh standalone message so the user keeps the link & taps to copy anytime
-  await sendMessage(
-    env,
-    chatId,
-    text,
-    kb([
-      [{ text: t(lang, "vpn_menu_btn"), callback_data: "menu:vpn" }],
-      [{ text: t(lang, "main_menu_btn"), callback_data: "menu:main" }],
-    ])
-  );
+  const btnRows = [];
+  if (res.server) {
+    btnRows.push([{ text: t(lang, "vpn_buy_btn"), callback_data: `vpn:gb:${res.server.id}` }]);
+  }
+  btnRows.push([{ text: t(lang, "vpn_direct_test_btn"), callback_data: "vpn:tests" }]);
+  btnRows.push([{ text: t(lang, "main_menu_btn"), callback_data: "menu:main" }]);
 
-  // Alert admins only when the test pool hits 0 so they know to add more links
+  await sendMessage(env, chatId, text, kb(btnRows));
+
+  // Alert admins when effective pool for this server (or the shared pool) hits 0
   if (res.remaining === 0) {
+    const addTarget = res.fromShared || !res.server ? "adm:vpnpadd:0" : `adm:vpnpadd:${res.server.id}`;
     for (const aid of getAdminIds(env)) {
       const aLang = await getUserLangById(env, aid, "fa");
-      await notifyUser(
-        env,
-        aid,
-        t(aLang, "vpn_pool_depleted_admin"),
-        kb([[{ text: t(aLang, "vpn_add_links_btn"), callback_data: "adm:vpnpadd" }]])
-      );
+      const msg = res.fromShared || !res.server
+        ? t(aLang, "vpn_pool_depleted_admin")
+        : t(aLang, "vpn_pool_depleted_server_admin", {
+            server: esc(vpnServerTitle(res.server, aLang)),
+            id: res.server.id,
+          });
+      await notifyUser(env, aid, msg, kb([[{ text: t(aLang, "vpn_add_links_btn"), callback_data: addTarget }]]));
     }
   }
 }
@@ -514,9 +591,14 @@ export async function handleVpnUserCallback(env, settings, cb, userRow, lang, da
   const chatId = cb.message.chat.id;
   const sourceMsg = cb.message;
 
-  // Direct instant test claim (also safely accepts any legacy `vpn:test:*` click)
-  if (data === "vpn:test" || data.startsWith("vpn:test:")) {
-    return handleClaimVpnTest(env, settings, chatId, lang, from, answerCb);
+  if (data.startsWith("vpn:test:")) {
+    const raw = data.slice("vpn:test:".length);
+    const sid = raw === "0" ? 0 : parsePositiveId(raw);
+    if (sid === null) {
+      await answerCb();
+      return showVpnTestHub(env, settings, chatId, lang, from.id, sourceMsg);
+    }
+    return handleClaimVpnTest(env, settings, chatId, lang, from, sid, answerCb);
   }
 
   if (data.startsWith("vpnb:")) {
@@ -538,10 +620,14 @@ export async function handleVpnUserCallback(env, settings, cb, userRow, lang, da
   if (data === "menu:vpn") {
     return showVpnHome(env, settings, chatId, lang, from.id, sourceMsg);
   }
+  // Both `vpn:tests` and legacy cached `vpn:test` button open the auto-synced server test list
+  if (data === "vpn:tests" || data === "vpn:test") {
+    return showVpnTestHub(env, settings, chatId, lang, from.id, sourceMsg);
+  }
   if (data.startsWith("vpn:s:")) {
     const sid = parsePositiveId(data.slice("vpn:s:".length));
     if (!sid) return showVpnHome(env, settings, chatId, lang, from.id, sourceMsg);
-    return showVpnServer(env, settings, chatId, lang, sid, sourceMsg);
+    return showVpnServer(env, settings, chatId, lang, from.id, sid, sourceMsg);
   }
   if (data.startsWith("vpn:gb:")) {
     const sid = parsePositiveId(data.slice("vpn:gb:".length));
@@ -644,12 +730,12 @@ export async function handleVpnUserStateMessage(env, settings, msg, userRow, lan
 }
 
 // ============================================================
-// ADMIN-FACING VPN SERVERS & DIRECT GLOBAL TEST SERVER POOL
+// ADMIN-FACING VPN SERVERS & SHARED/DEDICATED TEST LINK POOL
 // ============================================================
 
 export async function showAdminVpnServers(env, settings, chatId, lang, page = 0, sourceMsg = null) {
   const pageSize = Math.max(getPageSize(settings), 8);
-  const [stats, total] = await Promise.all([getVpnPoolStats(env, iranDateKey()), countVpnServers(env)]);
+  const [stats, total] = await Promise.all([getVpnPoolStats(env, { dateKey: iranDateKey() }), countVpnServers(env)]);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.max(0, Math.min(page, totalPages - 1));
   const servers = await listVpnServers(env, { activeOnly: false, limit: pageSize, offset: safePage * pageSize });
@@ -663,7 +749,7 @@ export async function showAdminVpnServers(env, settings, chatId, lang, page = 0,
   });
 
   const rows = [
-    [{ text: t(lang, "vpn_manage_pool_btn", { count: fmtPrice(stats.availableTests) }), callback_data: "adm:vpnp:0" }],
+    [{ text: t(lang, "vpn_manage_pool_btn", { count: fmtPrice(stats.availableTests) }), callback_data: "adm:vpnp:0:0" }],
     [{ text: t(lang, "vpn_add_server_btn"), callback_data: "adm:vpna" }],
   ];
   if (!servers.length) {
@@ -673,9 +759,11 @@ export async function showAdminVpnServers(env, settings, chatId, lang, page = 0,
 
   for (const s of servers) {
     const st = Number(s.is_active) === 1 ? "✅" : "🚫";
+    const ded = s.dedicated_tests || 0;
+    const tag = ded > 0 ? ` | 🧪${ded}` : "";
     rows.push([
       {
-        text: `${st} ${truncate(vpnServerTitle(s, lang), 24)} — ${fmtPrice(s.price_per_gb || 0)}/GB`,
+        text: `${st} ${truncate(vpnServerTitle(s, lang), 22)} — ${fmtPrice(s.price_per_gb || 0)}/G${tag}`,
         callback_data: `adm:vpns:${s.id}`,
       },
     ]);
@@ -698,6 +786,7 @@ export async function showAdminVpnServerDetail(env, settings, chatId, lang, serv
       kb([[{ text: t(lang, "back"), callback_data: "adm:vpn:0" }]])
     );
   }
+  const sharedAvail = await countVpnTestLinks(env, { serverId: 0, used: false });
   const cur = esc(currencyLabel(settings, lang));
   const active = Number(s.is_active) === 1;
   const { minGb, maxGb, minDays, maxDays } = serverBounds(s);
@@ -715,11 +804,19 @@ export async function showAdminVpnServerDetail(env, settings, chatId, lang, serv
     max_gb: maxGb,
     min_days: minDays,
     max_days: maxDays,
+    ded_avail: fmtPrice(s.dedicated_tests || 0),
+    shared_avail: fmtPrice(sharedAvail),
     sort_order: s.sort_order ?? 0,
     desc: esc(truncate((lang === "en" ? s.description_en || s.description_fa : s.description_fa) || "—", 160)),
   });
 
   const rows = [
+    [
+      {
+        text: t(lang, "vpn_server_pool_btn", { count: fmtPrice(s.dedicated_tests || 0) }),
+        callback_data: `adm:vpnp:${s.id}:0`,
+      },
+    ],
     [
       { text: t(lang, "edit_name_fa"), callback_data: `adm:vpnse:${s.id}:nf` },
       { text: t(lang, "edit_name_en"), callback_data: `adm:vpnse:${s.id}:ne` },
@@ -757,88 +854,139 @@ export async function showAdminVpnServerDetail(env, settings, chatId, lang, serv
   return renderView(env, chatId, sourceMsg, text, kb(rows));
 }
 
-export async function showAdminVpnPool(env, settings, chatId, lang, page = 0, sourceMsg = null) {
+export async function showAdminVpnPool(env, settings, chatId, lang, serverId = 0, page = 0, sourceMsg = null) {
+  const sid = serverId > 0 ? Number(serverId) : 0;
+  const server = sid > 0 ? await getVpnServer(env, sid) : null;
+  if (sid > 0 && !server) return showAdminVpnPool(env, settings, chatId, lang, 0, 0, sourceMsg);
+
   const pageSize = Math.max(getPageSize(settings), 6);
-  const stats = await getVpnPoolStats(env, iranDateKey());
-  const total = stats.availableTests;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const [stats, allServers] = await Promise.all([
+    getVpnPoolStats(env, { serverId: sid > 0 ? sid : null, dateKey: iranDateKey() }),
+    listVpnServers(env, { activeOnly: false, limit: 20, offset: 0 }),
+  ]);
+  const bucketCount = sid > 0 ? stats.dedicatedTests : stats.sharedTests;
+  const totalPages = Math.max(1, Math.ceil(bucketCount / pageSize));
   const safePage = Math.max(0, Math.min(page, totalPages - 1));
-  const items = await listVpnTestLinks(env, { used: false, limit: pageSize, offset: safePage * pageSize });
+  const items = await listVpnTestLinks(env, { serverId: sid, used: false, limit: pageSize, offset: safePage * pageSize });
   const testOn = settings.vpn_test_enabled !== "0";
 
   const infoPreview = truncate(
     (lang === "en" ? settings.vpn_test_info_en || settings.vpn_test_info_fa : settings.vpn_test_info_fa) || "—",
     120
   );
-  const header = t(lang, "admin_vpn_pool_title", {
-    status: testOn ? t(lang, "active_label") : t(lang, "inactive_label"),
-    avail: fmtPrice(total),
-    used: fmtPrice(stats.usedTests),
-    today: fmtPrice(stats.usedToday),
-    info: esc(infoPreview),
-  });
+  const header =
+    sid > 0
+      ? t(lang, "admin_vpn_server_pool_title", {
+          server: esc(vpnServerTitle(server, lang)),
+          ded: fmtPrice(stats.dedicatedTests),
+          shared: fmtPrice(stats.sharedTests),
+          used: fmtPrice(stats.usedTests),
+          today: fmtPrice(stats.usedToday),
+        })
+      : t(lang, "admin_vpn_pool_title", {
+          status: testOn ? t(lang, "active_label") : t(lang, "inactive_label"),
+          shared: fmtPrice(stats.sharedTests),
+          ded: fmtPrice(stats.dedicatedTests),
+          total: fmtPrice(stats.availableTests),
+          used: fmtPrice(stats.usedTests),
+          today: fmtPrice(stats.usedToday),
+          info: esc(infoPreview),
+        });
 
-  const rows = [[{ text: t(lang, "vpn_add_links_btn"), callback_data: "adm:vpnpadd" }]];
+  const rows = [
+    [
+      {
+        text: sid > 0 ? t(lang, "vpn_add_links_server_btn") : t(lang, "vpn_add_links_btn"),
+        callback_data: `adm:vpnpadd:${sid}`,
+      },
+    ],
+  ];
 
   let body = header;
   if (!items.length) {
-    body += `\n\n${t(lang, "vpn_pool_empty_admin")}`;
+    body += `\n\n${t(lang, sid > 0 ? "vpn_server_pool_empty_admin" : "vpn_pool_empty_admin")}`;
   } else {
     const previewLines = items.map((l) => `• <b>#${l.id}</b> <code>${esc(truncate(l.link, 55))}</code>`);
     body += `\n\n${previewLines.join("\n")}`;
     const delButtons = items.map((l) => ({
       text: `🗑 #${l.id}`,
-      callback_data: `adm:vpnpd:${l.id}:${safePage}`,
+      callback_data: `adm:vpnpd:${l.id}:${sid}:${safePage}`,
     }));
     rows.push(...chunkButtons(delButtons, 3));
   }
 
-  const nav = paginationRow(safePage, totalPages, "adm:vpnp:");
+  const nav = paginationRow(safePage, totalPages, `adm:vpnp:${sid}:`);
   if (nav) rows.push(nav);
 
-  rows.push([
-    { text: t(lang, "vpn_pool_logs_btn", { count: fmtPrice(stats.usedTests) }), callback_data: "adm:vpnpl:0" },
-  ]);
-  rows.push([
-    { text: t(lang, "vpn_edit_test_info_fa"), callback_data: "adm:vpnti" },
-    { text: t(lang, "vpn_edit_test_info_en"), callback_data: "adm:vpnte" },
-  ]);
-  rows.push([
-    { text: t(lang, testOn ? "vpn_toggle_test_on" : "vpn_toggle_test_off"), callback_data: "adm:vpnttog" },
-  ]);
-  if (total > 0) {
-    rows.push([{ text: t(lang, "vpn_pool_clear_btn"), callback_data: "adm:vpnpc" }]);
+  // Quick switcher: Shared Pool vs per-server dedicated pools (auto-synced from Buy VPN!)
+  if (allServers.length > 0 && sid === 0) {
+    const chips = allServers.slice(0, 12).map((s) => ({
+      text: `${truncate(vpnServerTitle(s, lang), 14)} (${s.dedicated_tests || 0})`,
+      callback_data: `adm:vpnp:${s.id}:0`,
+    }));
+    rows.push(...chunkButtons(chips, 2));
+  } else if (sid > 0) {
+    rows.push([{ text: t(lang, "vpn_shared_pool_btn", { count: fmtPrice(stats.sharedTests) }), callback_data: "adm:vpnp:0:0" }]);
   }
+
   rows.push([
-    { text: t(lang, "admin_vpn_btn"), callback_data: "adm:vpn:0" },
-    { text: t(lang, "back"), callback_data: "menu:admin" },
+    { text: t(lang, "vpn_pool_logs_btn", { count: fmtPrice(stats.usedTests) }), callback_data: `adm:vpnpl:${sid}:0` },
   ]);
+  if (sid === 0) {
+    rows.push([
+      { text: t(lang, "vpn_edit_test_info_fa"), callback_data: "adm:vpnti" },
+      { text: t(lang, "vpn_edit_test_info_en"), callback_data: "adm:vpnte" },
+    ]);
+    rows.push([
+      { text: t(lang, testOn ? "vpn_toggle_test_on" : "vpn_toggle_test_off"), callback_data: "adm:vpnttog" },
+    ]);
+  }
+  if (bucketCount > 0) {
+    rows.push([{ text: t(lang, "vpn_pool_clear_btn"), callback_data: `adm:vpnpc:${sid}` }]);
+  }
+  rows.push(
+    sid > 0
+      ? [
+          { text: t(lang, "back"), callback_data: `adm:vpns:${sid}` },
+          { text: t(lang, "admin_vpn_test_btn"), callback_data: "adm:vpnp:0:0" },
+        ]
+      : [
+          { text: t(lang, "admin_vpn_btn"), callback_data: "adm:vpn:0" },
+          { text: t(lang, "back"), callback_data: "menu:admin" },
+        ]
+  );
 
   return renderView(env, chatId, sourceMsg, body, kb(rows));
 }
 
-export async function showAdminVpnPoolLogs(env, settings, chatId, lang, page = 0, sourceMsg = null) {
+export async function showAdminVpnPoolLogs(env, settings, chatId, lang, serverId = 0, page = 0, sourceMsg = null) {
+  const sid = serverId > 0 ? Number(serverId) : 0;
+  const server = sid > 0 ? await getVpnServer(env, sid) : null;
   const pageSize = Math.max(getPageSize(settings), 6);
-  const total = await countVpnTestLinks(env, { used: true });
+  const total = await countVpnTestLinks(env, { serverId: sid > 0 ? sid : null, used: true });
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.max(0, Math.min(page, totalPages - 1));
-  const items = await listVpnTestLinks(env, { used: true, limit: pageSize, offset: safePage * pageSize });
+  const items = await listVpnTestLinks(env, { serverId: sid, used: true, limit: pageSize, offset: safePage * pageSize });
 
-  let body = t(lang, "admin_vpn_logs_title", { total: fmtPrice(total) });
+  const scopeLabel = server ? esc(vpnServerTitle(server, lang)) : t(lang, "filter_all");
+  let body = t(lang, "admin_vpn_logs_title", { scope: scopeLabel, total: fmtPrice(total) });
   if (!items.length) {
     body += `\n\n${t(lang, "vpn_logs_empty")}`;
   } else {
-    const lines = items.map(
-      (l) =>
-        `• <b>#${l.id}</b> — ${userLink(l.used_by, l.first_name, l.username)} (<code>${l.used_by}</code>)\n  📅 <i>${esc(l.used_date || formatShortDate(l.used_at))}</i> • <code>${esc(truncate(l.link, 38))}</code>`
-    );
+    const lines = items.map((l) => {
+      const sTitle =
+        l.server_name_fa || l.server_name_en
+          ? ` • ${esc((l.server_flag ? `${l.server_flag} ` : "") + (lang === "en" ? l.server_name_en || l.server_name_fa : l.server_name_fa || l.server_name_en))}`
+          : "";
+      return `• <b>#${l.id}</b>${sTitle} — ${userLink(l.used_by, l.first_name, l.username)} (<code>${l.used_by}</code>)\n  📅 <i>${esc(l.used_date || formatShortDate(l.used_at))}</i> • <code>${esc(truncate(l.link, 38))}</code>`;
+    });
     body += `\n\n${lines.join("\n\n")}`;
   }
 
   const rows = [];
-  const nav = paginationRow(safePage, totalPages, "adm:vpnpl:");
+  const nav = paginationRow(safePage, totalPages, `adm:vpnpl:${sid}:`);
   if (nav) rows.push(nav);
-  rows.push([{ text: t(lang, "back"), callback_data: "adm:vpnp:0" }]);
+  rows.push([{ text: t(lang, "back"), callback_data: `adm:vpnp:${sid}:0` }]);
   return renderView(env, chatId, sourceMsg, body, kb(rows));
 }
 
@@ -949,21 +1097,29 @@ export async function handleVpnAdminCallback(env, settings, cb, lang, data, answ
     return showAdminVpnServers(env, settings, chatId, lang, 0, sourceMsg);
   }
 
-  // ---- Direct Global Test Server Pool ----
+  // ---- Shared (sid=0) & Dedicated (sid>0) Test Link Pool ----
   if (data.startsWith("adm:vpnp:")) {
     await answerCb();
-    return showAdminVpnPool(env, settings, chatId, lang, parsePage(data.slice("adm:vpnp:".length)), sourceMsg);
+    const parts = data.split(":");
+    // Backward-compatible with `adm:vpnp:<page>` (3 parts) and `adm:vpnp:<sid>:<page>` (4 parts)
+    const sid = parts.length >= 4 ? parsePage(parts[2]) : 0;
+    const page = parts.length >= 4 ? parsePage(parts[3]) : parsePage(parts[2]);
+    return showAdminVpnPool(env, settings, chatId, lang, sid, page, sourceMsg);
   }
 
-  if (data === "adm:vpnpadd") {
+  if (data === "adm:vpnpadd" || data.startsWith("adm:vpnpadd:")) {
     await answerCb();
-    const avail = await countVpnTestLinks(env, { used: false });
-    await setState(env, from.id, "vpn_add_test_links", 0, {});
+    const sid = data.startsWith("adm:vpnpadd:") ? parsePage(data.slice("adm:vpnpadd:".length)) : 0;
+    const server = sid > 0 ? await getVpnServer(env, sid) : null;
+    const targetSid = server ? server.id : 0;
+    const avail = await countVpnTestLinks(env, { serverId: targetSid, used: false });
+    await setState(env, from.id, "vpn_add_test_links", 0, { serverId: targetSid });
+    const targetLabel = server ? esc(vpnServerTitle(server, lang)) : t(lang, "vpn_shared_pool_label");
     return renderView(
       env,
       chatId,
       sourceMsg,
-      t(lang, "vpn_add_links_prompt", { avail: fmtPrice(avail) }),
+      t(lang, "vpn_add_links_prompt", { target: targetLabel, avail: fmtPrice(avail) }),
       kb([[{ text: t(lang, "cancel"), callback_data: "adm:cancel" }]])
     );
   }
@@ -971,19 +1127,23 @@ export async function handleVpnAdminCallback(env, settings, cb, lang, data, answ
   if (data.startsWith("adm:vpnpd:")) {
     const parts = data.split(":");
     const linkId = parsePositiveId(parts[2]);
-    const page = parsePage(parts[3]);
+    const sid = parts.length >= 5 ? parsePage(parts[3]) : 0;
+    const page = parts.length >= 5 ? parsePage(parts[4]) : parsePage(parts[3]);
     if (linkId) {
       await deleteVpnTestLink(env, linkId);
       await answerCb(t(lang, "vpn_link_deleted"));
-      return showAdminVpnPool(env, settings, chatId, lang, page, sourceMsg);
+      return showAdminVpnPool(env, settings, chatId, lang, sid, page, sourceMsg);
     }
     await answerCb();
-    return showAdminVpnPool(env, settings, chatId, lang, 0, sourceMsg);
+    return showAdminVpnPool(env, settings, chatId, lang, sid, 0, sourceMsg);
   }
 
   if (data.startsWith("adm:vpnpl:")) {
     await answerCb();
-    return showAdminVpnPoolLogs(env, settings, chatId, lang, parsePage(data.slice("adm:vpnpl:".length)), sourceMsg);
+    const parts = data.split(":");
+    const sid = parts.length >= 4 ? parsePage(parts[2]) : 0;
+    const page = parts.length >= 4 ? parsePage(parts[3]) : parsePage(parts[2]);
+    return showAdminVpnPoolLogs(env, settings, chatId, lang, sid, page, sourceMsg);
   }
 
   if (data === "adm:vpnttog") {
@@ -991,7 +1151,7 @@ export async function handleVpnAdminCallback(env, settings, cb, lang, data, answ
     await setSetting(env, "vpn_test_enabled", nextVal);
     const fresh = await loadSettings(env);
     await answerCb(nextVal === "1" ? "✅" : "🚫");
-    return showAdminVpnPool(env, fresh, chatId, lang, 0, sourceMsg);
+    return showAdminVpnPool(env, fresh, chatId, lang, 0, 0, sourceMsg);
   }
 
   if (data === "adm:vpnti" || data === "adm:vpnte") {
@@ -1008,25 +1168,30 @@ export async function handleVpnAdminCallback(env, settings, cb, lang, data, answ
     );
   }
 
-  if (data === "adm:vpnpc") {
+  if (data === "adm:vpnpc" || data.startsWith("adm:vpnpc:")) {
     await answerCb();
-    const avail = await countVpnTestLinks(env, { used: false });
+    const sid = data.startsWith("adm:vpnpc:") ? parsePage(data.slice("adm:vpnpc:".length)) : 0;
+    const server = sid > 0 ? await getVpnServer(env, sid) : null;
+    const targetSid = server ? server.id : 0;
+    const avail = await countVpnTestLinks(env, { serverId: targetSid, used: false });
+    const targetLabel = server ? esc(vpnServerTitle(server, lang)) : t(lang, "vpn_shared_pool_label");
     return renderView(
       env,
       chatId,
       sourceMsg,
-      t(lang, "vpn_pool_clear_confirm", { count: fmtPrice(avail) }),
+      t(lang, "vpn_pool_clear_confirm", { target: targetLabel, count: fmtPrice(avail) }),
       kb([
-        [{ text: t(lang, "yes_confirm"), callback_data: "adm:vpnpcc" }],
-        [{ text: t(lang, "cancel"), callback_data: "adm:vpnp:0" }],
+        [{ text: t(lang, "yes_confirm"), callback_data: `adm:vpnpcc:${targetSid}` }],
+        [{ text: t(lang, "cancel"), callback_data: `adm:vpnp:${targetSid}:0` }],
       ])
     );
   }
 
-  if (data === "adm:vpnpcc") {
-    const removed = await clearUnusedVpnTestLinks(env);
+  if (data === "adm:vpnpcc" || data.startsWith("adm:vpnpcc:")) {
+    const sid = data.startsWith("adm:vpnpcc:") ? parsePage(data.slice("adm:vpnpcc:".length)) : 0;
+    const removed = await clearUnusedVpnTestLinks(env, { serverId: sid });
     await answerCb(t(lang, "vpn_pool_cleared", { count: removed }), true);
-    return showAdminVpnPool(env, settings, chatId, lang, 0, sourceMsg);
+    return showAdminVpnPool(env, settings, chatId, lang, sid, 0, sourceMsg);
   }
 
   return null;
@@ -1054,7 +1219,7 @@ export async function handleVpnAdminStateMessage(env, settings, msg, lang) {
     return true;
   }
 
-  // ---- Add Paid VPN Server (3 steps) ----
+  // ---- Add VPN Server (3 steps — auto-appears in BOTH Buy VPN & Get Test Server!) ----
   if (stateRow.state === "vpn_add_server") {
     const d = stateRow.data || {};
     if (stateRow.step === 0) {
@@ -1102,7 +1267,7 @@ export async function handleVpnAdminStateMessage(env, settings, msg, lang) {
     return true;
   }
 
-  // ---- Edit Paid VPN Server Field ----
+  // ---- Edit VPN Server Field ----
   if (stateRow.state === "vpn_edit_server") {
     const { serverId, fieldCode } = stateRow.data || {};
     const spec = VPN_FIELD_MAP[fieldCode];
@@ -1174,26 +1339,31 @@ export async function handleVpnAdminStateMessage(env, settings, msg, lang) {
     return true;
   }
 
-  // ---- Bulk Add Test Links to Direct Global Pool ----
+  // ---- Bulk Add Test Links (Shared Pool sid=0 OR Dedicated Server sid>0) ----
   if (stateRow.state === "vpn_add_test_links") {
     if (!text) {
       await sendMessage(env, chatId, t(lang, "invalid_empty"));
       return true;
     }
-    const res = await addVpnTestLinks(env, text);
+    const sid = Number(stateRow.data?.serverId) || 0;
+    const server = sid > 0 ? await getVpnServer(env, sid) : null;
+    const targetSid = server ? server.id : 0;
+    const res = await addVpnTestLinks(env, text, { serverId: targetSid });
     await clearState(env, from.id);
+    const targetLabel = server ? esc(vpnServerTitle(server, lang)) : t(lang, "vpn_shared_pool_label");
     await sendMessage(
       env,
       chatId,
       t(lang, "vpn_links_added_summary", {
+        target: targetLabel,
         added: fmtPrice(res.added),
         skipped: fmtPrice(res.skipped),
         avail: fmtPrice(res.available),
       }),
       kb([
-        [{ text: t(lang, "vpn_add_links_btn"), callback_data: "adm:vpnpadd" }],
-        [{ text: t(lang, "vpn_manage_pool_btn", { count: fmtPrice(res.available) }), callback_data: "adm:vpnp:0" }],
-        [{ text: t(lang, "back"), callback_data: "menu:admin" }],
+        [{ text: t(lang, targetSid > 0 ? "vpn_add_links_server_btn" : "vpn_add_links_btn"), callback_data: `adm:vpnpadd:${targetSid}` }],
+        [{ text: t(lang, "vpn_manage_pool_btn", { count: fmtPrice(res.available) }), callback_data: `adm:vpnp:${targetSid}:0` }],
+        [{ text: t(lang, "back"), callback_data: targetSid > 0 ? `adm:vpns:${targetSid}` : "menu:admin" }],
       ])
     );
     return true;
@@ -1206,7 +1376,7 @@ export async function handleVpnAdminStateMessage(env, settings, msg, lang) {
     await setSetting(env, key, val);
     await clearState(env, from.id);
     const fresh = await loadSettings(env);
-    await showAdminVpnPool(env, fresh, chatId, lang, 0, null);
+    await showAdminVpnPool(env, fresh, chatId, lang, 0, 0, null);
     return true;
   }
 

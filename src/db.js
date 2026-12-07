@@ -69,6 +69,11 @@ const TOPUP_V2_COLUMNS = [
   ["archived_at", "TEXT"],
 ];
 
+const VPN_TEST_V2_COLUMNS = [
+  ["server_id", "INTEGER"],
+  ["claimed_server_id", "INTEGER"],
+];
+
 /**
  * Ensures all v2 tables, columns, indexes, and default settings exist in D1.
  * Runs at most once per Worker isolate cold start so unmigrated v1 databases
@@ -82,12 +87,13 @@ export async function ensureSchema(env) {
   if (migratingDbs.has(db)) return migratingDbs.get(db);
 
   const task = (async () => {
-    const [tablesRes, userColsRes, prodColsRes, orderColsRes, topupColsRes] = await Promise.all([
+    const [tablesRes, userColsRes, prodColsRes, orderColsRes, topupColsRes, vpnTestColsRes] = await Promise.all([
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all(),
       db.prepare("PRAGMA table_info(users)").all().catch(() => ({ results: [] })),
       db.prepare("PRAGMA table_info(products)").all().catch(() => ({ results: [] })),
       db.prepare("PRAGMA table_info(orders)").all().catch(() => ({ results: [] })),
       db.prepare("PRAGMA table_info(topup_requests)").all().catch(() => ({ results: [] })),
+      db.prepare("PRAGMA table_info(vpn_test_links)").all().catch(() => ({ results: [] })),
     ]);
 
     const tables = new Set((tablesRes?.results || []).map((r) => r.name));
@@ -95,13 +101,15 @@ export async function ensureSchema(env) {
     const prodCols = new Set((prodColsRes?.results || []).map((r) => r.name));
     const orderCols = new Set((orderColsRes?.results || []).map((r) => r.name));
     const topupCols = new Set((topupColsRes?.results || []).map((r) => r.name));
+    const vpnTestCols = new Set((vpnTestColsRes?.results || []).map((r) => r.name));
 
     const ready =
       REQUIRED_TABLES.every((name) => tables.has(name)) &&
       USER_V2_COLUMNS.every(([col]) => userCols.has(col)) &&
       PRODUCT_V2_COLUMNS.every(([col]) => prodCols.has(col)) &&
       ORDER_V2_COLUMNS.every(([col]) => orderCols.has(col)) &&
-      TOPUP_V2_COLUMNS.every(([col]) => topupCols.has(col));
+      TOPUP_V2_COLUMNS.every(([col]) => topupCols.has(col)) &&
+      VPN_TEST_V2_COLUMNS.every(([col]) => vpnTestCols.has(col));
 
     if (ready) {
       migratedDbs.add(db);
@@ -195,13 +203,15 @@ export async function ensureSchema(env) {
 
     if (!tables.has("vpn_test_links")) {
       await runSafe(`CREATE TABLE IF NOT EXISTS vpn_test_links (
-        id         INTEGER PRIMARY KEY AUTOINCREMENT,
-        link       TEXT NOT NULL,
-        is_used    INTEGER NOT NULL DEFAULT 0,
-        used_by    INTEGER,
-        used_at    TEXT,
-        used_date  TEXT,
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        server_id         INTEGER,
+        link              TEXT NOT NULL,
+        is_used           INTEGER NOT NULL DEFAULT 0,
+        used_by           INTEGER,
+        used_at           TEXT,
+        used_date         TEXT,
+        claimed_server_id INTEGER,
+        created_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`);
     }
 
@@ -352,6 +362,23 @@ export async function ensureSchema(env) {
       }
     }
 
+    if (tables.has("vpn_test_links")) {
+      let upgradedVpnTest = false;
+      for (const [col, def] of VPN_TEST_V2_COLUMNS) {
+        if (!vpnTestCols.has(col)) {
+          await runSafe(`ALTER TABLE vpn_test_links ADD COLUMN ${col} ${def}`);
+          upgradedVpnTest = true;
+        }
+      }
+      if (upgradedVpnTest) {
+        await runSafe(
+          "UPDATE vpn_test_links SET claimed_server_id = COALESCE(server_id, 0) WHERE is_used = 1 AND claimed_server_id IS NULL"
+        );
+        // Replace legacy 2-column unique index (used_by, used_date) so per-server daily claims work
+        await runSafe("DROP INDEX IF EXISTS idx_vpn_test_daily");
+      }
+    }
+
     const indexes = [
       "CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by)",
       "CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)",
@@ -360,8 +387,8 @@ export async function ensureSchema(env) {
       "CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id, is_active)",
       "CREATE INDEX IF NOT EXISTS idx_categories_sort ON categories(is_active, sort_order, id)",
       "CREATE INDEX IF NOT EXISTS idx_vpn_servers_sort ON vpn_servers(is_active, sort_order, id)",
-      "CREATE INDEX IF NOT EXISTS idx_vpn_test_pool ON vpn_test_links(is_used, id ASC)",
-      "CREATE UNIQUE INDEX IF NOT EXISTS idx_vpn_test_daily ON vpn_test_links(used_by, used_date) WHERE used_by IS NOT NULL AND used_date IS NOT NULL",
+      "CREATE INDEX IF NOT EXISTS idx_vpn_test_pool_v2 ON vpn_test_links(is_used, server_id, id ASC)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_vpn_test_daily_srv ON vpn_test_links(used_by, used_date, claimed_server_id) WHERE used_by IS NOT NULL AND used_date IS NOT NULL AND claimed_server_id IS NOT NULL",
       "CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, id DESC)",
       "CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id DESC)",
       "CREATE INDEX IF NOT EXISTS idx_orders_archive ON orders(is_archived, archive_batch_id, id DESC)",
@@ -2023,16 +2050,27 @@ export function calcVpnPrice(server, gb, days) {
   return Number.isSafeInteger(total) && total >= 0 ? total : null;
 }
 
-export async function listVpnServers(env, { activeOnly = false, limit = 50, offset = 0 } = {}) {
+export async function listVpnServers(
+  env,
+  { activeOnly = false, userId = null, dateKey = iranDateKey(), limit = 50, offset = 0 } = {}
+) {
   if (!env.DB) return [];
-  const where = activeOnly ? "WHERE is_active = 1" : "";
+  const where = activeOnly ? "WHERE s.is_active = 1" : "";
+  const claimedExpr = userId
+    ? `EXISTS (SELECT 1 FROM vpn_test_links l2 WHERE l2.used_by = ? AND l2.used_date = ? AND COALESCE(l2.claimed_server_id, 0) = s.id) AS claimed_today`
+    : `0 AS claimed_today`;
+  const params = userId ? [userId, dateKey, limit, offset] : [limit, offset];
   const { results } = await env.DB.prepare(
-    `SELECT * FROM vpn_servers
+    `SELECT s.*,
+            (SELECT COUNT(*) FROM vpn_test_links l WHERE l.server_id = s.id AND l.is_used = 0) AS dedicated_tests,
+            (SELECT COUNT(*) FROM vpn_test_links l WHERE l.claimed_server_id = s.id AND l.is_used = 1) AS used_tests,
+            ${claimedExpr}
+     FROM vpn_servers s
      ${where}
-     ORDER BY sort_order ASC, id ASC
+     ORDER BY s.sort_order ASC, s.id ASC
      LIMIT ? OFFSET ?`
   )
-    .bind(limit, offset)
+    .bind(...params)
     .all();
   return results || [];
 }
@@ -2046,28 +2084,72 @@ export async function countVpnServers(env, { activeOnly = false } = {}) {
 
 export async function getVpnServer(env, id) {
   if (!env.DB || !id) return null;
-  return env.DB.prepare("SELECT * FROM vpn_servers WHERE id = ?").bind(id).first();
+  return env.DB.prepare(
+    `SELECT s.*,
+            (SELECT COUNT(*) FROM vpn_test_links l WHERE l.server_id = s.id AND l.is_used = 0) AS dedicated_tests,
+            (SELECT COUNT(*) FROM vpn_test_links l WHERE l.claimed_server_id = s.id AND l.is_used = 1) AS used_tests
+     FROM vpn_servers s
+     WHERE s.id = ?`
+  )
+    .bind(id)
+    .first();
 }
 
-export async function getVpnPoolStats(env, dateKey = iranDateKey()) {
-  if (!env.DB) return { serversTotal: 0, serversActive: 0, availableTests: 0, usedTests: 0, usedToday: 0 };
-  const [sv, lk] = await Promise.all([
-    env.DB.prepare(
-      `SELECT COUNT(*) AS total, SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active FROM vpn_servers`
-    ).first(),
-    env.DB.prepare(
-      `SELECT SUM(CASE WHEN is_used = 0 THEN 1 ELSE 0 END) AS avail,
-              SUM(CASE WHEN is_used = 1 THEN 1 ELSE 0 END) AS used,
-              SUM(CASE WHEN is_used = 1 AND used_date = ? THEN 1 ELSE 0 END) AS today
+export async function getVpnPoolStats(env, { serverId = null, dateKey = iranDateKey() } = {}) {
+  if (!env.DB) {
+    return {
+      serversTotal: 0,
+      serversActive: 0,
+      availableTests: 0,
+      sharedTests: 0,
+      dedicatedTests: 0,
+      usedTests: 0,
+      usedToday: 0,
+    };
+  }
+  const sv = await env.DB.prepare(
+    `SELECT COUNT(*) AS total, SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active FROM vpn_servers`
+  ).first();
+
+  if (serverId !== null && serverId > 0) {
+    const lk = await env.DB.prepare(
+      `SELECT SUM(CASE WHEN server_id = ? AND is_used = 0 THEN 1 ELSE 0 END) AS ded_avail,
+              SUM(CASE WHEN server_id IS NULL AND is_used = 0 THEN 1 ELSE 0 END) AS shared_avail,
+              SUM(CASE WHEN claimed_server_id = ? AND is_used = 1 THEN 1 ELSE 0 END) AS used,
+              SUM(CASE WHEN claimed_server_id = ? AND is_used = 1 AND used_date = ? THEN 1 ELSE 0 END) AS today
        FROM vpn_test_links`
     )
-      .bind(dateKey)
-      .first(),
-  ]);
+      .bind(serverId, serverId, serverId, dateKey)
+      .first();
+    const ded = lk?.ded_avail || 0;
+    const sh = lk?.shared_avail || 0;
+    return {
+      serversTotal: sv?.total || 0,
+      serversActive: sv?.active || 0,
+      availableTests: ded + sh,
+      sharedTests: sh,
+      dedicatedTests: ded,
+      usedTests: lk?.used || 0,
+      usedToday: lk?.today || 0,
+    };
+  }
+
+  const lk = await env.DB.prepare(
+    `SELECT SUM(CASE WHEN is_used = 0 THEN 1 ELSE 0 END) AS avail,
+            SUM(CASE WHEN server_id IS NULL AND is_used = 0 THEN 1 ELSE 0 END) AS shared_avail,
+            SUM(CASE WHEN server_id IS NOT NULL AND is_used = 0 THEN 1 ELSE 0 END) AS ded_avail,
+            SUM(CASE WHEN is_used = 1 THEN 1 ELSE 0 END) AS used,
+            SUM(CASE WHEN is_used = 1 AND used_date = ? THEN 1 ELSE 0 END) AS today
+     FROM vpn_test_links`
+  )
+    .bind(dateKey)
+    .first();
   return {
     serversTotal: sv?.total || 0,
     serversActive: sv?.active || 0,
     availableTests: lk?.avail || 0,
+    sharedTests: lk?.shared_avail || 0,
+    dedicatedTests: lk?.ded_avail || 0,
     usedTests: lk?.used || 0,
     usedToday: lk?.today || 0,
   };
@@ -2129,16 +2211,23 @@ export async function deleteVpnServerSafe(env, serverId) {
   if ((ref?.c || 0) > 0) {
     return { ok: false, reason: "has_orders", count: ref.c };
   }
+  // Preserve any unused dedicated links by returning them to the shared test pool
+  await env.DB.prepare("UPDATE vpn_test_links SET server_id = NULL WHERE server_id = ? AND is_used = 0")
+    .bind(serverId)
+    .run();
   const { meta } = await env.DB.prepare("DELETE FROM vpn_servers WHERE id = ?").bind(serverId).run();
   return meta?.changes ? { ok: true } : { ok: false, reason: "not_found" };
 }
 
 /**
- * Bulk-inserts test subscription links (1 per line) into the single direct test server pool.
- * Skips blank lines and exact duplicates already waiting unused in the pool.
+ * Bulk-inserts test subscription links (1 per line).
+ * serverId = 0 / null -> shared pool usable by ALL servers from "Buy VPN" automatically.
+ * serverId > 0        -> dedicated pool for that server (falls back to shared pool when empty).
+ * Skips blank lines and exact unused duplicates already stored in memory.
  */
-export async function addVpnTestLinks(env, rawText, maxBatch = 200) {
+export async function addVpnTestLinks(env, rawText, { serverId = 0, maxBatch = 200 } = {}) {
   if (!env.DB) return { added: 0, skipped: 0, available: 0 };
+  const targetSid = serverId > 0 ? Number(serverId) : null;
   const lines = String(rawText || "")
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -2146,7 +2235,7 @@ export async function addVpnTestLinks(env, rawText, maxBatch = 200) {
     .slice(0, maxBatch);
 
   if (!lines.length) {
-    const avail = await countVpnTestLinks(env, { used: false });
+    const avail = await countVpnTestLinks(env, { serverId: targetSid ?? 0, used: false });
     return { added: 0, skipped: 0, available: avail };
   }
 
@@ -2163,22 +2252,37 @@ export async function addVpnTestLinks(env, rawText, maxBatch = 200) {
       continue;
     }
     seen.add(link);
-    await env.DB.prepare("INSERT INTO vpn_test_links (link, is_used) VALUES (?, 0)")
-      .bind(link)
+    await env.DB.prepare("INSERT INTO vpn_test_links (server_id, link, is_used) VALUES (?, ?, 0)")
+      .bind(targetSid, link)
       .run();
     added++;
   }
-  const available = await countVpnTestLinks(env, { used: false });
+  const available = await countVpnTestLinks(env, { serverId: targetSid ?? 0, used: false });
   return { added, skipped, available };
 }
 
-export async function listVpnTestLinks(env, { used = false, limit = 8, offset = 0 } = {}) {
+export async function listVpnTestLinks(env, { serverId = 0, used = false, limit = 8, offset = 0 } = {}) {
   if (!env.DB) return [];
   if (used) {
+    if (serverId > 0) {
+      const { results } = await env.DB.prepare(
+        `SELECT l.*, u.first_name, u.username, vs.flag AS server_flag, vs.name_fa AS server_name_fa, vs.name_en AS server_name_en
+         FROM vpn_test_links l
+         LEFT JOIN users u ON u.id = l.used_by
+         LEFT JOIN vpn_servers vs ON vs.id = l.claimed_server_id
+         WHERE l.is_used = 1 AND l.claimed_server_id = ?
+         ORDER BY l.used_at DESC, l.id DESC
+         LIMIT ? OFFSET ?`
+      )
+        .bind(serverId, limit, offset)
+        .all();
+      return results || [];
+    }
     const { results } = await env.DB.prepare(
-      `SELECT l.*, u.first_name, u.username
+      `SELECT l.*, u.first_name, u.username, vs.flag AS server_flag, vs.name_fa AS server_name_fa, vs.name_en AS server_name_en
        FROM vpn_test_links l
        LEFT JOIN users u ON u.id = l.used_by
+       LEFT JOIN vpn_servers vs ON vs.id = l.claimed_server_id
        WHERE l.is_used = 1
        ORDER BY l.used_at DESC, l.id DESC
        LIMIT ? OFFSET ?`
@@ -2187,9 +2291,22 @@ export async function listVpnTestLinks(env, { used = false, limit = 8, offset = 
       .all();
     return results || [];
   }
+
+  if (serverId > 0) {
+    const { results } = await env.DB.prepare(
+      `SELECT * FROM vpn_test_links
+       WHERE is_used = 0 AND server_id = ?
+       ORDER BY id ASC
+       LIMIT ? OFFSET ?`
+    )
+      .bind(serverId, limit, offset)
+      .all();
+    return results || [];
+  }
+
   const { results } = await env.DB.prepare(
     `SELECT * FROM vpn_test_links
-     WHERE is_used = 0
+     WHERE is_used = 0 AND server_id IS NULL
      ORDER BY id ASC
      LIMIT ? OFFSET ?`
   )
@@ -2198,11 +2315,35 @@ export async function listVpnTestLinks(env, { used = false, limit = 8, offset = 
   return results || [];
 }
 
-export async function countVpnTestLinks(env, { used = false } = {}) {
+export async function countVpnTestLinks(env, { serverId = null, used = false } = {}) {
   if (!env.DB) return 0;
-  const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM vpn_test_links WHERE is_used = ?")
-    .bind(used ? 1 : 0)
-    .first();
+  if (used) {
+    if (serverId !== null && serverId > 0) {
+      const row = await env.DB.prepare(
+        "SELECT COUNT(*) AS c FROM vpn_test_links WHERE is_used = 1 AND claimed_server_id = ?"
+      )
+        .bind(serverId)
+        .first();
+      return row?.c || 0;
+    }
+    const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM vpn_test_links WHERE is_used = 1").first();
+    return row?.c || 0;
+  }
+  if (serverId === 0) {
+    const row = await env.DB.prepare(
+      "SELECT COUNT(*) AS c FROM vpn_test_links WHERE is_used = 0 AND server_id IS NULL"
+    ).first();
+    return row?.c || 0;
+  }
+  if (serverId !== null && serverId > 0) {
+    const row = await env.DB.prepare(
+      "SELECT COUNT(*) AS c FROM vpn_test_links WHERE is_used = 0 AND server_id = ?"
+    )
+      .bind(serverId)
+      .first();
+    return row?.c || 0;
+  }
+  const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM vpn_test_links WHERE is_used = 0").first();
   return row?.c || 0;
 }
 
@@ -2214,57 +2355,106 @@ export async function deleteVpnTestLink(env, linkId) {
   return Boolean(meta?.changes);
 }
 
-export async function clearUnusedVpnTestLinks(env) {
+export async function clearUnusedVpnTestLinks(env, { serverId = 0 } = {}) {
   if (!env.DB) return 0;
-  const { meta } = await env.DB.prepare("DELETE FROM vpn_test_links WHERE is_used = 0").run();
+  if (serverId > 0) {
+    const { meta } = await env.DB.prepare("DELETE FROM vpn_test_links WHERE is_used = 0 AND server_id = ?")
+      .bind(serverId)
+      .run();
+    return meta?.changes || 0;
+  }
+  const { meta } = await env.DB.prepare("DELETE FROM vpn_test_links WHERE is_used = 0 AND server_id IS NULL").run();
   return meta?.changes || 0;
 }
 
 /**
- * Atomically claims ONE unused test link directly from the global admin test pool (no location picker).
- * Enforces 1 test per user per day (Iran date YYYY-MM-DD) via pre-check + UNIQUE index `idx_vpn_test_daily`.
+ * Atomically claims ONE unused test link from admin memory (`vpn_test_links`).
+ * - ONLY pulls unused links uploaded by the admin (never invents/reuses links).
+ * - When serverId > 0: prefers dedicated links for that server (`server_id = serverId`),
+ *   and automatically falls back to the shared pool (`server_id IS NULL`) so every server
+ *   added in "Buy VPN" works in "Get Test Server" with zero duplicate entry.
+ * - Enforces 1 test per user per server per day (Iran date YYYY-MM-DD) via pre-check + UNIQUE index.
  */
-export async function claimVpnTestLink(env, { userId, dateKey = iranDateKey() }) {
+export async function claimVpnTestLink(env, { serverId = 0, userId, dateKey = iranDateKey() }) {
   if (!env.DB) return { ok: false, reason: "no_db" };
+  const targetSid = serverId > 0 ? Number(serverId) : 0;
+
+  let server = null;
+  if (targetSid > 0) {
+    server = await getVpnServer(env, targetSid);
+    if (!server || Number(server.is_active) !== 1) {
+      return { ok: false, reason: "not_found" };
+    }
+  }
 
   const existing = await env.DB.prepare(
-    "SELECT id FROM vpn_test_links WHERE used_by = ? AND used_date = ? LIMIT 1"
+    "SELECT id FROM vpn_test_links WHERE used_by = ? AND used_date = ? AND COALESCE(claimed_server_id, 0) = ? LIMIT 1"
   )
-    .bind(userId, dateKey)
+    .bind(userId, dateKey, targetSid)
     .first();
   if (existing) {
-    return { ok: false, reason: "already_claimed_today" };
+    return { ok: false, reason: "already_claimed_today", server };
   }
 
   let claimed = null;
   try {
-    claimed = await env.DB.prepare(
-      `UPDATE vpn_test_links
-       SET is_used = 1, used_by = ?, used_at = CURRENT_TIMESTAMP, used_date = ?
-       WHERE id = (
-         SELECT id FROM vpn_test_links
-         WHERE is_used = 0
-         ORDER BY id ASC
-         LIMIT 1
-       ) AND is_used = 0
-       RETURNING *`
-    )
-      .bind(userId, dateKey)
-      .first();
+    if (targetSid > 0) {
+      claimed = await env.DB.prepare(
+        `UPDATE vpn_test_links
+         SET is_used = 1, used_by = ?, used_at = CURRENT_TIMESTAMP, used_date = ?, claimed_server_id = ?
+         WHERE id = (
+           SELECT id FROM vpn_test_links
+           WHERE is_used = 0 AND (server_id = ? OR server_id IS NULL)
+           ORDER BY CASE WHEN server_id = ? THEN 0 ELSE 1 END ASC, id ASC
+           LIMIT 1
+         ) AND is_used = 0
+         RETURNING *`
+      )
+        .bind(userId, dateKey, targetSid, targetSid, targetSid)
+        .first();
+    } else {
+      claimed = await env.DB.prepare(
+        `UPDATE vpn_test_links
+         SET is_used = 1, used_by = ?, used_at = CURRENT_TIMESTAMP, used_date = ?, claimed_server_id = 0
+         WHERE id = (
+           SELECT id FROM vpn_test_links
+           WHERE is_used = 0 AND server_id IS NULL
+           ORDER BY id ASC
+           LIMIT 1
+         ) AND is_used = 0
+         RETURNING *`
+      )
+        .bind(userId, dateKey)
+        .first();
+    }
   } catch (e) {
     const msg = String(e?.message || e).toLowerCase();
     if (msg.includes("unique") || msg.includes("constraint")) {
-      return { ok: false, reason: "already_claimed_today" };
+      return { ok: false, reason: "already_claimed_today", server };
     }
     throw e;
   }
 
   if (!claimed) {
-    return { ok: false, reason: "empty_pool" };
+    return { ok: false, reason: "empty_pool", server };
   }
 
-  const remaining = await countVpnTestLinks(env, { used: false });
-  return { ok: true, link: claimed.link, linkId: claimed.id, remaining };
+  const [remDedicated, remShared, remTotal] = await Promise.all([
+    targetSid > 0 ? countVpnTestLinks(env, { serverId: targetSid, used: false }) : Promise.resolve(0),
+    countVpnTestLinks(env, { serverId: 0, used: false }),
+    countVpnTestLinks(env, { serverId: null, used: false }),
+  ]);
+  return {
+    ok: true,
+    link: claimed.link,
+    linkId: claimed.id,
+    fromShared: claimed.server_id === null,
+    remainingDedicated: remDedicated,
+    remainingShared: remShared,
+    remaining: remDedicated + remShared,
+    remainingTotal: remTotal,
+    server,
+  };
 }
 
 async function getOrCreateVpnPlaceholderProductId(env) {

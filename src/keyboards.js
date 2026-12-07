@@ -26,11 +26,11 @@ export function langKeyboard() {
 }
 
 export function mainMenuKeyboard(env, settings, lang, userId) {
-  const rows = [[{ text: t(lang, "shop"), callback_data: "menu:shop" }]];
+  const rows = [];
   if (settings.vpn_enabled !== "0") {
     const vpnRow = [{ text: t(lang, "vpn_menu_btn"), callback_data: "menu:vpn" }];
     if (settings.vpn_test_enabled !== "0") {
-      vpnRow.push({ text: t(lang, "vpn_direct_test_btn"), callback_data: "vpn:test" });
+      vpnRow.push({ text: t(lang, "vpn_direct_test_btn"), callback_data: "vpn:tests" });
     }
     rows.push(vpnRow);
   }
@@ -70,14 +70,10 @@ export function adminMenuKeyboard(lang, counters = { pendingOrders: 0, pendingTo
   return kb([
     [{ text: t(lang, "admin_stats"), callback_data: "adm:stats" }],
     [
-      { text: t(lang, "admin_products"), callback_data: "adm:prods:0" },
-      { text: t(lang, "admin_add_product"), callback_data: "adm:add" },
-    ],
-    [{ text: t(lang, "admin_categories_btn"), callback_data: "adm:cats:0" }],
-    [
       { text: t(lang, "admin_vpn_btn"), callback_data: "adm:vpn:0" },
-      { text: t(lang, "admin_vpn_test_btn"), callback_data: "adm:vpnp:0" },
+      { text: t(lang, "vpn_add_server_short_btn"), callback_data: "adm:vpna" },
     ],
+    [{ text: t(lang, "admin_vpn_test_btn"), callback_data: "adm:vpnp:0:0" }],
     [{ text: t(lang, "admin_orders", { pending: counters.pendingOrders }), callback_data: "adm:ords:a:0" }],
     [{ text: t(lang, "admin_topups", { pending: counters.pendingTopups }), callback_data: "adm:tops:p:0" }],
     [{ text: t(lang, "admin_archive_btn"), callback_data: "adm:arc" }],

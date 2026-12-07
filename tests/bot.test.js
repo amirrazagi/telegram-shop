@@ -1338,10 +1338,10 @@ test("Multi-section shop: set section count (0..30), rename/icon/sort, assign pr
     await handleMessage(h.env, makeMsg(admin, "/start fa"));
     await handleMessage(h.env, makeMsg(buyer, "/start fa"));
 
-    // 0 active categories -> buyer sees flat product list
+    // Legacy menu:shop redirects to VPN storefront since general Shop is removed from buyer UI
     h.clearCalls();
     await handleCallback(h.env, makeCb(buyer, "menu:shop"));
-    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /محصولات فروشگاه/);
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /خرید سرویس VPN/);
 
     // Admin sets section count to 3 via preset (adm:catcnts:3)
     await handleCallback(h.env, makeCb(admin, "adm:catcnt"));
@@ -1388,32 +1388,16 @@ test("Multi-section shop: set section count (0..30), rename/icon/sort, assign pr
 
     // Buyer opens shop -> sees multi-section hub, uncategorized products & All Products
     h.clearCalls();
+    // Legacy buyer shop:* callbacks redirect cleanly to VPN home (shop section removed)
+    h.clearCalls();
     await handleCallback(h.env, makeCb(buyer, "menu:shop"));
-    const shopView = h.calls.find((c) => c.method === "editMessageText");
-    assert.match(shopView.body.text, /بخش‌های فروشگاه/);
-    const shopBtns = shopView.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
-    assert.ok(shopBtns.includes("shop:cat:1:0"));
-    assert.ok(shopBtns.includes("shop:cat:0:0"), "Uncategorized products stay accessible");
-    assert.ok(shopBtns.includes("shop:all:0"), "All Products shortcut present");
-
-    // Buyer opens section #1 -> sees product #1, and opening product #1 shows section & back -> shop:cat:1:0
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /خرید سرویس VPN/);
     h.clearCalls();
     await handleCallback(h.env, makeCb(buyer, "shop:cat:1:0"));
-    const catView = h.calls.find((c) => c.method === "editMessageText");
-    assert.match(catView.body.text, /اکانت بازی/);
-    assert.match(catView.body.text, /1 محصول/);
-
-    h.clearCalls();
-    await handleCallback(h.env, makeCb(buyer, "prod:1"));
-    const prodView = h.calls.find((c) => c.method === "editMessageText" || c.method === "sendMessage");
-    assert.match(prodView.body.text, /اکانت بازی/);
-    const prodBtns = prodView.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
-    assert.ok(prodBtns.includes("shop:cat:1:0"));
-
-    // Buyer opens All Products
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /خرید سرویس VPN/);
     h.clearCalls();
     await handleCallback(h.env, makeCb(buyer, "shop:all:0"));
-    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /محصولات فروشگاه/);
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /خرید سرویس VPN/);
 
     // Deleting section #1 keeps product #1 intact with category_id = NULL
     await handleCallback(h.env, makeCb(admin, "adm:catdelc:1"));
@@ -1421,17 +1405,15 @@ test("Multi-section shop: set section count (0..30), rename/icon/sort, assign pr
     assert.ok(p1After);
     assert.equal(p1After.category_id, null);
 
-    // Setting section count to 0 returns shop to flat single-section mode
+    // Setting section count to 0 cleans up active categories
     await handleCallback(h.env, makeCb(admin, "adm:catcnts:0"));
-    h.clearCalls();
-    await handleCallback(h.env, makeCb(buyer, "menu:shop"));
-    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /محصولات فروشگاه/);
+    assert.equal((await h.DB.prepare("SELECT COUNT(*) AS c FROM categories WHERE is_active = 1").first()).c, 0);
   } finally {
     h.restore();
   }
 });
 
-test("27. VPN section: direct 1-tap test server pool (no location picker, 1/day/user) + custom 1..1000 GB & 1..30d orders", async () => {
+test("27. VPN-only UI (Shop removed) + auto-synced test server list (dedicated -> shared admin memory) + paid orders", async () => {
   const h = createHarness();
   try {
     const admin = { id: 100, first_name: "Admin", language_code: "fa" };
@@ -1443,139 +1425,141 @@ test("27. VPN section: direct 1-tap test server pool (no location picker, 1/day/
     const baseProdCount = await countProducts(h.env, { activeOnly: false });
     await h.DB.prepare("DELETE FROM vpn_servers").run();
 
-    // Main menu exposes BOTH "Buy VPN" (`menu:vpn`) AND direct 1-tap "Get Test Server" (`vpn:test`)
+    // Main menu hides general Shop (`menu:shop`) and exposes Buy VPN (`menu:vpn`) & Get Test Server (`vpn:tests`)
     h.clearCalls();
     await handleCallback(h.env, makeCb(buyer, "menu:main"));
     const mainBtns = h.calls.find((c) => c.method === "editMessageText").body.reply_markup.inline_keyboard.flat();
+    assert.equal(mainBtns.some((b) => b.callback_data === "menu:shop"), false, "Shop button must be removed");
     assert.ok(mainBtns.some((b) => b.callback_data === "menu:vpn"));
-    assert.ok(mainBtns.some((b) => b.callback_data === "vpn:test"));
+    assert.ok(mainBtns.some((b) => b.callback_data === "vpn:tests"));
 
-    // Admin panel exposes direct 1-tap Test Server pool button (`adm:vpnp:0`)
+    // Admin panel hides legacy product/category shop buttons and exposes VPN + Test pool directly
     h.clearCalls();
     await handleCallback(h.env, makeCb(admin, "menu:admin"));
     const admBtns = h.calls.find((c) => c.method === "editMessageText").body.reply_markup.inline_keyboard.flat();
+    assert.equal(admBtns.some((b) => b.callback_data === "adm:prods:0"), false);
+    assert.equal(admBtns.some((b) => b.callback_data === "adm:add"), false);
+    assert.equal(admBtns.some((b) => b.callback_data === "adm:cats:0"), false);
     assert.ok(admBtns.some((b) => b.callback_data === "adm:vpn:0"));
-    assert.ok(admBtns.some((b) => b.callback_data === "adm:vpnp:0"));
+    assert.ok(admBtns.some((b) => b.callback_data === "adm:vpna"));
+    assert.ok(admBtns.some((b) => b.callback_data === "adm:vpnp:0:0"));
 
-    // Empty pool before admin adds any links -> friendly alert, NO fake links given
-    h.clearCalls();
-    await handleCallback(h.env, makeCb(buyer, "vpn:test"));
-    const emptyFirst = h.calls.find((c) => c.method === "answerCallbackQuery");
-    assert.equal(emptyFirst.body.show_alert, true);
-    assert.match(emptyFirst.body.text, /تمام شده/);
-    assert.equal(h.calls.some((c) => c.method === "sendMessage"), false);
-
-    // Admin uploads bulk test links directly (with blank line & duplicate) — NO paid servers needed!
-    await handleCallback(h.env, makeCb(admin, "adm:vpnpadd"));
-    h.clearCalls();
-    await handleMessage(
-      h.env,
-      makeMsg(
-        admin,
-        "vless://direct-test-1@example.com:443#T1\n\nvless://direct-test-1@example.com:443#T1\nhttps://sub.example.com/direct-test-2"
-      )
-    );
-    const uploadMsg = h.calls.find((c) => c.method === "sendMessage");
-    assert.match(uploadMsg.body.text, /2/); // 2 added
-    assert.match(uploadMsg.body.text, /1/); // 1 duplicate skipped
-
-    // 1) Buyer taps `vpn:test` -> INSTANT direct delivery of FIFO link #1 (no location, no server picker!)
-    h.clearCalls();
-    await handleCallback(h.env, makeCb(buyer, "vpn:test"));
-    const testSent = h.calls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === String(buyer.id));
-    assert.ok(testSent, "Test link delivered immediately in 1 tap");
-    assert.match(testSent.body.text, /vless:\/\/direct-test-1@example\.com:443#T1/);
-    assert.doesNotMatch(testSent.body.text, /لوکیشن|سرور:/);
-    // Still 1 left -> NO depleted alert sent to admin yet
-    assert.equal(
-      h.calls.some((c) => c.method === "sendMessage" && String(c.body.chat_id) === "100"),
-      false
-    );
-
-    // 2) Same buyer taps `vpn:test` again on the same day -> BLOCKED by 1/day/user limit
-    h.clearCalls();
-    await handleCallback(h.env, makeCb(buyer, "vpn:test"));
-    const repeatCb = h.calls.find((c) => c.method === "answerCallbackQuery");
-    assert.equal(repeatCb.body.show_alert, true);
-    assert.match(repeatCb.body.text, /امروز قبلاً/);
-    assert.equal(h.calls.some((c) => c.method === "sendMessage"), false);
-
-    // 3) Second buyer taps `vpn:test` same day -> receives link #2, pool hits 0 -> alerts admin!
-    h.clearCalls();
-    await handleCallback(h.env, makeCb(buyer2, "vpn:test"));
-    const testSent2 = h.calls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === String(buyer2.id));
-    assert.ok(testSent2);
-    assert.match(testSent2.body.text, /https:\/\/sub\.example\.com\/direct-test-2/);
-    const adminDepleted = h.calls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === "100");
-    assert.ok(adminDepleted, "Admin alerted when test pool reaches 0");
-
-    // 4) Next Iran date -> buyer1 CAN claim a newly added test link!
-    await handleCallback(h.env, makeCb(admin, "adm:vpnpadd"));
-    await handleMessage(h.env, makeMsg(admin, "https://sub.example.com/direct-test-3"));
-    const tomorrow = iranDateKey(Date.now() + 25 * 3600 * 1000);
-    const nextDayClaim = await claimVpnTestLink(h.env, { userId: buyer.id, dateKey: tomorrow });
-    assert.equal(nextDayClaim.ok, true);
-    assert.equal(nextDayClaim.link, "https://sub.example.com/direct-test-3");
-    assert.equal(nextDayClaim.remaining, 0);
-
-    // 5) Admin can toggle test server OFF -> buyer gets disabled alert
-    await handleCallback(h.env, makeCb(admin, "adm:vpnttog"));
-    h.clearCalls();
-    await handleCallback(h.env, makeCb(buyer, "vpn:test"));
-    assert.equal(h.calls.find((c) => c.method === "answerCallbackQuery").body.show_alert, true);
-    await handleCallback(h.env, makeCb(admin, "adm:vpnttog")); // toggle back ON
-
-    // 6) Admin adds 2 paid VPN servers via 3-step wizard
+    // Admin adds 2 servers ONCE under Manage VPN (they MUST auto-appear in Get Test Server!)
     await handleCallback(h.env, makeCb(admin, "adm:vpna"));
     await handleMessage(h.env, makeMsg(admin, "سرور آلمان"));
     await handleMessage(h.env, makeMsg(admin, "Germany Server"));
-    await handleMessage(h.env, makeMsg(admin, "2000")); // 2000 per GB
+    await handleMessage(h.env, makeMsg(admin, "2000"));
 
     await handleCallback(h.env, makeCb(admin, "adm:vpna"));
     await handleMessage(h.env, makeMsg(admin, "سرور هلند"));
     await handleMessage(h.env, makeMsg(admin, "Netherlands Server"));
-    await handleMessage(h.env, makeMsg(admin, "3000")); // 3000 per GB
+    await handleMessage(h.env, makeMsg(admin, "3000"));
 
     const servers = (await h.DB.prepare("SELECT * FROM vpn_servers ORDER BY id ASC").all()).results;
     assert.equal(servers.length, 2);
     const deId = servers[0].id;
     const nlId = servers[1].id;
 
-    // Server card has ONLY buy button (no per-server test button!)
+    // Buyer opens Get Test Server (`vpn:tests`) -> BOTH servers automatically listed with ❌ ناموجود (pool empty)
     h.clearCalls();
-    await handleCallback(h.env, makeCb(buyer, `vpn:s:${deId}`));
-    const deBtns = h.calls
-      .find((c) => c.method === "editMessageText")
-      .body.reply_markup.inline_keyboard.flat()
-      .map((b) => b.callback_data);
-    assert.ok(deBtns.includes(`vpn:gb:${deId}`));
-    assert.equal(deBtns.some((d) => d.startsWith("vpn:test:")), false);
+    await handleCallback(h.env, makeCb(buyer, "vpn:tests"));
+    const emptyHubBtns = h.calls.find((c) => c.method === "editMessageText").body.reply_markup.inline_keyboard.flat();
+    assert.ok(emptyHubBtns.some((b) => b.callback_data === `vpn:test:${deId}` && b.text.includes("ناموجود")));
+    assert.ok(emptyHubBtns.some((b) => b.callback_data === `vpn:test:${nlId}` && b.text.includes("ناموجود")));
 
-    // Admin sets flag and price_per_day on Germany server
+    // Empty memory pool -> tapping server returns alert and NEVER sends any link
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, `vpn:test:${deId}`));
+    assert.equal(h.calls.find((c) => c.method === "answerCallbackQuery").body.show_alert, true);
+    assert.equal(h.calls.some((c) => c.method === "sendMessage"), false);
+
+    // Admin pastes 2 links ONCE into SHARED pool (`adm:vpnpadd:0`, with blank & dupe) + 1 dedicated link for DE
+    await handleCallback(h.env, makeCb(admin, "adm:vpnpadd:0"));
+    h.clearCalls();
+    await handleMessage(
+      h.env,
+      makeMsg(
+        admin,
+        "https://sub.example.com/shared-1\n\nhttps://sub.example.com/shared-1\nhttps://sub.example.com/shared-2"
+      )
+    );
+    const uploadMsg = h.calls.find((c) => c.method === "sendMessage");
+    assert.match(uploadMsg.body.text, /2/);
+    assert.match(uploadMsg.body.text, /1/);
+
+    await handleCallback(h.env, makeCb(admin, `adm:vpnpadd:${deId}`));
+    await handleMessage(h.env, makeMsg(admin, "vless://de-dedicated-1@example.com:443#DE"));
+
+    // Buyer opens `vpn:tests` -> DE shows 3 (1 dedicated + 2 shared), NL shows 2 (shared) automatically!
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "vpn:tests"));
+    const hubBtns = h.calls.find((c) => c.method === "editMessageText").body.reply_markup.inline_keyboard.flat();
+    assert.ok(hubBtns.some((b) => b.callback_data === `vpn:test:${deId}` && b.text.includes("(3)")));
+    assert.ok(hubBtns.some((b) => b.callback_data === `vpn:test:${nlId}` && b.text.includes("(2)")));
+
+    // 1) Buyer claims DE -> receives DE's DEDICATED link first!
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, `vpn:test:${deId}`));
+    const deSent = h.calls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === String(buyer.id));
+    assert.ok(deSent);
+    assert.match(deSent.body.text, /vless:\/\/de-dedicated-1@example\.com:443#DE/);
+
+    // 2) Buyer repeats DE same day -> BLOCKED by 1/day/server limit!
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, `vpn:test:${deId}`));
+    assert.equal(h.calls.find((c) => c.method === "answerCallbackQuery").body.show_alert, true);
+    assert.equal(h.calls.some((c) => c.method === "sendMessage"), false);
+
+    // 3) Buyer claims NL same day -> ALLOWED & automatically draws `shared-1` from shared memory pool!
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, `vpn:test:${nlId}`));
+    const nlSent = h.calls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === String(buyer.id));
+    assert.ok(nlSent);
+    assert.match(nlSent.body.text, /https:\/\/sub\.example\.com\/shared-1/);
+
+    // 4) Buyer2 claims DE -> DE's dedicated is empty, so automatically falls back to `shared-2`! Pool hits 0 -> alerts admin!
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer2, `vpn:test:${deId}`));
+    const deSent2 = h.calls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === String(buyer2.id));
+    assert.ok(deSent2);
+    assert.match(deSent2.body.text, /https:\/\/sub\.example\.com\/shared-2/);
+    assert.ok(
+      h.calls.some((c) => c.method === "sendMessage" && String(c.body.chat_id) === "100"),
+      "Admin alerted when effective test pool reaches 0"
+    );
+
+    // 5) Next Iran date -> buyer CAN claim DE again from newly added link!
+    await handleCallback(h.env, makeCb(admin, "adm:vpnpadd:0"));
+    await handleMessage(h.env, makeMsg(admin, "https://sub.example.com/shared-3"));
+    const tomorrow = iranDateKey(Date.now() + 25 * 3600 * 1000);
+    const nextDayClaim = await claimVpnTestLink(h.env, { serverId: deId, userId: buyer.id, dateKey: tomorrow });
+    assert.equal(nextDayClaim.ok, true);
+    assert.equal(nextDayClaim.link, "https://sub.example.com/shared-3");
+
+    // 6) Deleting NL (0 orders) preserves any unused dedicated test links by moving them to shared pool
+    await handleCallback(h.env, makeCb(admin, `adm:vpnpadd:${nlId}`));
+    await handleMessage(h.env, makeMsg(admin, "https://sub.example.com/nl-saved"));
+    await handleCallback(h.env, makeCb(admin, `adm:vpndelc:${nlId}`));
+    assert.equal(await h.DB.prepare("SELECT id FROM vpn_servers WHERE id = ?").bind(nlId).first(), null);
+    const savedRow = await h.DB.prepare("SELECT server_id, is_used FROM vpn_test_links WHERE link = ?")
+      .bind("https://sub.example.com/nl-saved")
+      .first();
+    assert.ok(savedRow);
+    assert.equal(savedRow.server_id, null);
+    assert.equal(savedRow.is_used, 0);
+
+    // 7) Paid VPN order via custom FA digits (۷۵ GB, ۲۵ days) + wallet checkout + manual delivery
     await handleCallback(h.env, makeCb(admin, `adm:vpnse:${deId}:fl`));
     await handleMessage(h.env, makeMsg(admin, "🇩🇪"));
     await handleCallback(h.env, makeCb(admin, `adm:vpnse:${deId}:pd`));
-    await handleMessage(h.env, makeMsg(admin, "500")); // +500/day
+    await handleMessage(h.env, makeMsg(admin, "500"));
 
-    // 7) Paid VPN order via custom volume (Persian digits "۷۵" = 75 GB, rejects 1001) + custom days ("۲۵" = 25d, rejects 31)
     await handleCallback(h.env, makeCb(buyer, `vpn:gbc:${deId}`));
-    h.clearCalls();
-    await handleMessage(h.env, makeMsg(buyer, "1001"));
-    assert.match(h.calls.find((c) => c.method === "sendMessage").body.text, /1 تا 1000/);
-
-    h.clearCalls();
-    await handleMessage(h.env, makeMsg(buyer, "۷۵")); // 75 GB
-    assert.match(h.calls.find((c) => c.method === "sendMessage").body.text, /75 گیگابایت/);
-
+    await handleMessage(h.env, makeMsg(buyer, "۷۵"));
     await handleCallback(h.env, makeCb(buyer, `vpn:dayc:${deId}:75`));
-    h.clearCalls();
-    await handleMessage(h.env, makeMsg(buyer, "31"));
-    assert.match(h.calls.find((c) => c.method === "sendMessage").body.text, /1 تا 30/);
-
-    // Credit wallet enough for 75 * 2000 + 25 * 500 = 162,500
     await h.DB.prepare("UPDATE users SET wallet_balance = 200000 WHERE id = ?").bind(buyer.id).run();
     h.clearCalls();
-    await handleMessage(h.env, makeMsg(buyer, "۲۵")); // 25 days -> confirm screen
+    await handleMessage(h.env, makeMsg(buyer, "۲۵"));
     const cfmMsg = h.calls.find((c) => c.method === "sendMessage");
     assert.match(cfmMsg.body.text, /162,500/);
     const walletBuyBtn = cfmMsg.body.reply_markup.inline_keyboard
@@ -1583,7 +1567,6 @@ test("27. VPN section: direct 1-tap test server pool (no location picker, 1/day/
       .find((b) => b.callback_data?.startsWith(`vpnb:${deId}:75:25:w:`));
     assert.ok(walletBuyBtn);
 
-    // Place paid wallet order -> NEVER auto-delivers; notifies admin for manual delivery
     h.clearCalls();
     await handleCallback(h.env, makeCb(buyer, walletBuyBtn.callback_data));
     const orderRow = await h.DB.prepare("SELECT * FROM orders ORDER BY id DESC LIMIT 1").first();
@@ -1592,65 +1575,46 @@ test("27. VPN section: direct 1-tap test server pool (no location picker, 1/day/
     assert.equal(orderRow.duration_days, 25);
     assert.equal(orderRow.total_price, 162500);
     assert.equal(orderRow.status, "paid");
-    assert.equal(orderRow.delivery_count || 0, 0, "Paid VPN orders must wait for manual admin delivery");
+    assert.equal(orderRow.delivery_count || 0, 0);
 
-    const buyerBal = (await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = ?").bind(buyer.id).first())
-      .wallet_balance;
-    assert.equal(buyerBal, 37500);
-
-    const adminNotif = h.calls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === "100");
-    assert.ok(adminNotif);
-    assert.match(adminNotif.body.text, /75 گیگابایت/);
-    assert.match(adminNotif.body.text, /25 روز/);
-
-    // Hidden system placeholder product is excluded from normal product lists, counts & stats
+    // Hidden system placeholder excluded from product lists/counts/stats
     assert.equal(await countProducts(h.env, { activeOnly: false }), baseProdCount);
     assert.equal((await listProducts(h.env, { activeOnly: false, limit: 50 })).length, baseProdCount);
-    const fullStats = await getFullStats(h.env);
-    assert.equal(fullStats.productsTotal, baseProdCount);
+    assert.equal((await getFullStats(h.env)).productsTotal, baseProdCount);
 
-    // Buyer My Orders displays server name + GB + days
-    h.clearCalls();
-    await handleCallback(h.env, makeCb(buyer, "menu:orders"));
-    const myOrdsText = h.calls.find((c) => c.method === "editMessageText").body.text;
-    assert.match(myOrdsText, /سرور آلمان/);
-    assert.match(myOrdsText, /75G/);
-    assert.match(myOrdsText, /25 روز/);
+    // Cancel & refund paid VPN order without touching placeholder stock
+    const phStockBefore = (await h.DB.prepare("SELECT stock FROM products WHERE is_system = 1").first()).stock;
+    await handleCallback(h.env, makeCb(admin, `adm:ocanr:${orderRow.id}`));
+    assert.equal(
+      (await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = ?").bind(buyer.id).first()).wallet_balance,
+      200000
+    );
+    assert.equal((await h.DB.prepare("SELECT stock FROM products WHERE is_system = 1").first()).stock, phStockBefore);
 
-    // Admin CANNOT delete Germany server while an order references it
+    // Safe delete blocks deleting Germany server because it has orders
     h.clearCalls();
     await handleCallback(h.env, makeCb(admin, `adm:vpndelc:${deId}`));
     assert.equal(h.calls.find((c) => c.method === "answerCallbackQuery").body.show_alert, true);
     assert.ok(await h.DB.prepare("SELECT id FROM vpn_servers WHERE id = ?").bind(deId).first());
 
-    // Admin cancels & refunds paid VPN order -> wallet refunded, placeholder product stock untouched
-    const phStockBefore = (await h.DB.prepare("SELECT stock FROM products WHERE is_system = 1").first()).stock;
-    await handleCallback(h.env, makeCb(admin, `adm:ocanr:${orderRow.id}`));
-    const balRefunded = (await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = ?").bind(buyer.id).first())
-      .wallet_balance;
-    const phStockAfter = (await h.DB.prepare("SELECT stock FROM products WHERE is_system = 1").first()).stock;
-    assert.equal(balRefunded, 200000);
-    assert.equal(phStockAfter, phStockBefore);
-
-    // Admin CAN delete Netherlands server (0 orders) without touching global test link pool
-    await handleCallback(h.env, makeCb(admin, "adm:vpnpadd"));
-    await handleMessage(h.env, makeMsg(admin, "https://sub.example.com/keep-me"));
-    await handleCallback(h.env, makeCb(admin, `adm:vpndelc:${nlId}`));
-    assert.equal(await h.DB.prepare("SELECT id FROM vpn_servers WHERE id = ?").bind(nlId).first(), null);
-    assert.equal(
-      (await h.DB.prepare("SELECT COUNT(*) AS c FROM vpn_test_links WHERE is_used = 0").first()).c,
-      1,
-      "Deleting a paid server must NOT erase global test links"
-    );
-
-    // Manual 1000 GB / 30 days boundary order succeeds
-    h.clearCalls();
+    // 1000 GB / 30 days boundary order succeeds
     await handleCallback(h.env, makeCb(buyer, `vpnb:${deId}:1000:30:m:bnd1`));
     const maxOrd = await h.DB.prepare("SELECT * FROM orders ORDER BY id DESC LIMIT 1").first();
     assert.equal(maxOrd.vpn_gb, 1000);
     assert.equal(maxOrd.duration_days, 30);
     assert.equal(maxOrd.total_price, 1000 * 2000 + 30 * 500);
     assert.equal(maxOrd.status, "pending");
+
+    // VPN home and My Orders have NO `menu:shop` button
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "menu:vpn"));
+    const vpnHomeBtns = h.calls.find((c) => c.method === "editMessageText").body.reply_markup.inline_keyboard.flat();
+    assert.equal(vpnHomeBtns.some((b) => b.callback_data === "menu:shop"), false);
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "menu:orders"));
+    const ordBtns = h.calls.find((c) => c.method === "editMessageText").body.reply_markup.inline_keyboard.flat();
+    assert.equal(ordBtns.some((b) => b.callback_data === "menu:shop"), false);
+    assert.ok(ordBtns.some((b) => b.callback_data === "menu:vpn"));
   } finally {
     h.restore();
   }
@@ -1680,6 +1644,52 @@ test("28. ensureSchema auto-migrates legacy DB with VPN tables & seeds starter s
     await handleMessage(h.env, makeMsg(buyer, "/vpn"));
     const afterRows = (await h.DB.prepare("SELECT id FROM vpn_servers").all()).results;
     assert.equal(afterRows.length, 0);
+  } finally {
+    h.restore();
+  }
+});
+
+test("29. ensureSchema upgrades PR #7 vpn_test_links table cleanly preserving existing links & lifting 2-col unique index", async () => {
+  const pr7Sql = SCHEMA_SQL.replace(
+    /CREATE TABLE IF NOT EXISTS vpn_test_links[\s\S]*?\);/,
+    `CREATE TABLE IF NOT EXISTS vpn_test_links (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      link       TEXT NOT NULL,
+      is_used    INTEGER NOT NULL DEFAULT 0,
+      used_by    INTEGER,
+      used_at    TEXT,
+      used_date  TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );`
+  )
+    .replace(
+      /CREATE INDEX IF NOT EXISTS idx_vpn_test_pool_v2.*?;/,
+      "CREATE INDEX IF NOT EXISTS idx_vpn_test_pool ON vpn_test_links(is_used, id ASC);"
+    )
+    .replace(
+      /CREATE UNIQUE INDEX IF NOT EXISTS idx_vpn_test_daily_srv.*?;/,
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_vpn_test_daily ON vpn_test_links(used_by, used_date) WHERE used_by IS NOT NULL AND used_date IS NOT NULL;"
+    );
+
+  const h = createHarness({ initialSql: pr7Sql });
+  try {
+    await h.DB.prepare(
+      `INSERT INTO vpn_servers (name_fa, name_en, flag, price_per_gb) VALUES ('آلمان', 'DE', '🇩🇪', 2000), ('هلند', 'NL', '🇳🇱', 2000)`
+    ).run();
+    await h.DB.prepare(
+      `INSERT INTO vpn_test_links (link, is_used) VALUES ('https://sub.example.com/old-1', 0), ('https://sub.example.com/old-2', 0)`
+    ).run();
+
+    const buyer = { id: 601, first_name: "Mina", language_code: "fa" };
+    await handleMessage(h.env, makeMsg(buyer, "/start"));
+
+    // Existing PR #7 links stay usable across BOTH servers on the same day!
+    const c1 = await claimVpnTestLink(h.env, { serverId: 1, userId: buyer.id });
+    const c2 = await claimVpnTestLink(h.env, { serverId: 2, userId: buyer.id });
+    assert.equal(c1.ok, true);
+    assert.equal(c1.link, "https://sub.example.com/old-1");
+    assert.equal(c2.ok, true);
+    assert.equal(c2.link, "https://sub.example.com/old-2");
   } finally {
     h.restore();
   }

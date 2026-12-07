@@ -646,7 +646,7 @@ export async function showMyOrders(env, settings, chatId, lang, userId, page = 0
   const rows = [];
   const nav = paginationRow(safePage, totalPages, "ords:p:");
   if (nav) rows.push(nav);
-  rows.push([{ text: t(lang, "shop"), callback_data: "menu:shop" }]);
+  rows.push([{ text: t(lang, "vpn_menu_btn"), callback_data: "menu:vpn" }]);
   rows.push([{ text: t(lang, "back"), callback_data: "menu:main" }]);
   return renderView(env, chatId, sourceMsg, text, kb(rows));
 }
