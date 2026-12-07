@@ -5,17 +5,20 @@ import {
   MAX_ORDER_QTY,
   awardReferralCommission,
   clearState,
+  countCategories,
   countProducts,
   countReferrals,
   countUserOrders,
   countUserTopups,
   countWalletTransactions,
   createTopupRequest,
+  getCategory,
   getProduct,
   getState,
   getUser,
   getUserLangById,
   getUserProfileStats,
+  listCategories,
   listProducts,
   listReferrals,
   listUserOrders,
@@ -161,20 +164,14 @@ export async function showSupport(env, settings, chatId, lang, sourceMsg = null)
 
 // ---------------- Shop & Orders ----------------
 
-export async function showShop(env, settings, chatId, lang, page = 0, sourceMsg = null) {
-  const pageSize = getPageSize(settings);
-  const total = await countProducts(env, { activeOnly: true });
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const safePage = Math.max(0, Math.min(page, totalPages - 1));
-  const products = await listProducts(env, { activeOnly: true, limit: pageSize, offset: safePage * pageSize });
+export function categoryName(c, lang) {
+  if (!c) return "";
+  return lang === "en" ? c.name_en || c.name_fa || "" : c.name_fa || c.name_en || "";
+}
 
-  if (!products.length) {
-    const text = `${t(lang, "shop_title")}\n\n${t(lang, "no_products")}`;
-    return renderView(env, chatId, sourceMsg, text, backKeyboard(lang));
-  }
-
+function productListRows(products, settings, lang) {
   const cur = currencyLabel(settings, lang);
-  const rows = products.map((p) => {
+  return products.map((p) => {
     const minQty = Math.max(1, Number(p.min_qty) || 1);
     const badge = p.stock < minQty ? "❌ " : "";
     const durTag =
@@ -188,12 +185,133 @@ export async function showShop(env, settings, chatId, lang, page = 0, sourceMsg 
       },
     ];
   });
+}
 
-  const nav = paginationRow(safePage, totalPages, "shop:p:");
+export async function showShop(env, settings, chatId, lang, page = 0, sourceMsg = null, { catPage = 0 } = {}) {
+  const activeCatTotal = await countCategories(env, { activeOnly: true });
+  if (activeCatTotal === 0) {
+    return showShopAllProducts(env, settings, chatId, lang, page, sourceMsg, { flatMode: true });
+  }
+
+  const perPage = 12;
+  const totalPages = Math.max(1, Math.ceil(activeCatTotal / perPage));
+  const safePage = Math.max(0, Math.min(catPage, totalPages - 1));
+  const [cats, uncatCount, totalProds] = await Promise.all([
+    listCategories(env, { activeOnly: true, limit: perPage, offset: safePage * perPage }),
+    countProducts(env, { activeOnly: true, categoryId: 0 }),
+    countProducts(env, { activeOnly: true }),
+  ]);
+
+  const rows = [];
+  const useTwoCol = cats.length >= 2;
+  if (useTwoCol) {
+    for (let i = 0; i < cats.length; i += 2) {
+      const pair = cats.slice(i, i + 2).map((c) => {
+        const icon = c.icon || "📂";
+        const label = truncate(categoryName(c, lang), 18);
+        return {
+          text: `${icon} ${label} (${c.product_count || 0})`,
+          callback_data: `shop:cat:${c.id}:0`,
+        };
+      });
+      rows.push(pair);
+    }
+  } else {
+    for (const c of cats) {
+      const icon = c.icon || "📂";
+      rows.push([
+        {
+          text: `${icon} ${truncate(categoryName(c, lang), 30)} (${c.product_count || 0})`,
+          callback_data: `shop:cat:${c.id}:0`,
+        },
+      ]);
+    }
+  }
+
+  const nav = paginationRow(safePage, totalPages, "shop:cp:");
   if (nav) rows.push(nav);
+
+  if (uncatCount > 0) {
+    rows.push([{ text: `${t(lang, "shop_uncat_label")} (${uncatCount})`, callback_data: "shop:cat:0:0" }]);
+  }
+  if (totalProds > 0) {
+    rows.push([{ text: t(lang, "shop_all_products_btn", { total: totalProds }), callback_data: "shop:all:0" }]);
+  }
   rows.push([{ text: t(lang, "back"), callback_data: "menu:main" }]);
 
+  return renderView(env, chatId, sourceMsg, t(lang, "shop_sections_title"), kb(rows));
+}
+
+export async function showShopAllProducts(
+  env,
+  settings,
+  chatId,
+  lang,
+  page = 0,
+  sourceMsg = null,
+  { flatMode = false } = {}
+) {
+  const pageSize = getPageSize(settings);
+  const total = await countProducts(env, { activeOnly: true });
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const products = await listProducts(env, { activeOnly: true, limit: pageSize, offset: safePage * pageSize });
+
+  const backBtn = flatMode
+    ? { text: t(lang, "back"), callback_data: "menu:main" }
+    : { text: t(lang, "back_to_sections"), callback_data: "menu:shop" };
+
+  if (!products.length) {
+    return renderView(env, chatId, sourceMsg, `${t(lang, "shop_title")}\n\n${t(lang, "no_products")}`, kb([[backBtn]]));
+  }
+
+  const rows = productListRows(products, settings, lang);
+  const nav = paginationRow(safePage, totalPages, flatMode ? "shop:p:" : "shop:all:");
+  if (nav) rows.push(nav);
+  rows.push([backBtn]);
+
   return renderView(env, chatId, sourceMsg, t(lang, "shop_title"), kb(rows));
+}
+
+export async function showShopCategory(env, settings, chatId, lang, categoryId, page = 0, sourceMsg = null) {
+  let title;
+  let total;
+  if (categoryId === 0) {
+    total = await countProducts(env, { activeOnly: true, categoryId: 0 });
+    title = `<b>${esc(t(lang, "shop_uncat_label"))}</b> (${total}):`;
+  } else {
+    const cat = await getCategory(env, categoryId);
+    if (!cat || Number(cat.is_active) !== 1) {
+      return showShop(env, settings, chatId, lang, 0, sourceMsg);
+    }
+    total = await countProducts(env, { activeOnly: true, categoryId: cat.id });
+    title = t(lang, "shop_section_header", {
+      icon: esc(cat.icon || "📂"),
+      name: esc(categoryName(cat, lang)),
+      total,
+    });
+  }
+
+  const pageSize = getPageSize(settings);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const products = await listProducts(env, {
+    activeOnly: true,
+    categoryId,
+    limit: pageSize,
+    offset: safePage * pageSize,
+  });
+
+  const rows = productListRows(products, settings, lang);
+  if (!products.length) {
+    rows.push([{ text: t(lang, "back_to_sections"), callback_data: "menu:shop" }]);
+    return renderView(env, chatId, sourceMsg, `${title}\n\n${t(lang, "shop_section_empty")}`, kb(rows));
+  }
+
+  const nav = paginationRow(safePage, totalPages, `shop:cat:${categoryId}:`);
+  if (nav) rows.push(nav);
+  rows.push([{ text: t(lang, "back_to_sections"), callback_data: "menu:shop" }]);
+  return renderView(env, chatId, sourceMsg, title, kb(rows));
 }
 
 export async function showProduct(env, settings, chatId, lang, productId, sourceMsg = null) {
@@ -218,10 +336,16 @@ export async function showProduct(env, settings, chatId, lang, productId, source
   const durationDays =
     Number(p.duration_enabled) === 1 ? Math.max(1, Math.min(30, Number(p.duration_days) || 30)) : 0;
   const canOrder = p.stock >= minQty;
-  const metaLines = [
+  const hasActiveCat = Boolean(p.category_id && Number(p.cat_is_active) === 1);
+  const catLabel = hasActiveCat
+    ? `${p.cat_icon || "📂"} ${lang === "en" ? p.cat_name_en || p.cat_name_fa || "" : p.cat_name_fa || p.cat_name_en || ""}`
+    : "";
+  const metaLines = [];
+  if (hasActiveCat) metaLines.push(t(lang, "product_category_line", { name: esc(catLabel) }));
+  metaLines.push(
     t(lang, "product_price", { price: fmtPrice(p.price), currency: cur }),
-    canOrder ? t(lang, "product_stock", { stock: p.stock }) : t(lang, "out_of_stock"),
-  ];
+    canOrder ? t(lang, "product_stock", { stock: p.stock }) : t(lang, "out_of_stock")
+  );
   if (minQty > 1) metaLines.push(t(lang, "product_min_qty_line", { min: minQty }));
   if (durationDays > 0) metaLines.push(t(lang, "product_duration_line", { days: durationDays }));
   const metaBlock = metaLines.join("\n");
@@ -230,7 +354,7 @@ export async function showProduct(env, settings, chatId, lang, productId, source
 
   const rows = [];
   if (canOrder) rows.push([{ text: t(lang, "order_now"), callback_data: `ord:${p.id}:${minQty}` }]);
-  rows.push([{ text: t(lang, "back"), callback_data: "menu:shop" }]);
+  rows.push([{ text: t(lang, "back"), callback_data: hasActiveCat ? `shop:cat:${p.category_id}:0` : "menu:shop" }]);
   const extra = kb(rows);
 
   if (p.image_url) {

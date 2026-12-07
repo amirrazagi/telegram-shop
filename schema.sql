@@ -26,8 +26,19 @@ CREATE TABLE IF NOT EXISTS users (
   FOREIGN KEY (referred_by) REFERENCES users(id)
 );
 
+CREATE TABLE IF NOT EXISTS categories (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name_fa    TEXT NOT NULL,
+  name_en    TEXT NOT NULL,
+  icon       TEXT DEFAULT '📂',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active  INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS products (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  category_id     INTEGER,                      -- nullable FK to categories.id
   name_fa         TEXT NOT NULL,
   name_en         TEXT NOT NULL,
   description_fa  TEXT DEFAULT '',
@@ -139,6 +150,8 @@ CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by);
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE INDEX IF NOT EXISTS idx_users_active ON users(is_blocked, is_banned);
 CREATE INDEX IF NOT EXISTS idx_products_active ON products(is_active);
+CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_categories_sort ON categories(is_active, sort_order, id);
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_archive ON orders(is_archived, archive_batch_id, id DESC);

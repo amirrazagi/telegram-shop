@@ -11,6 +11,7 @@ const migratingDbs = new WeakMap();
 
 const REQUIRED_TABLES = [
   "users",
+  "categories",
   "products",
   "orders",
   "referrals",
@@ -22,6 +23,7 @@ const REQUIRED_TABLES = [
 ];
 
 export const MAX_ORDER_QTY = 9999;
+export const MAX_CATEGORIES = 30;
 
 const USER_V2_COLUMNS = [
   ["lang_selected", "INTEGER NOT NULL DEFAULT 0"],
@@ -32,6 +34,7 @@ const USER_V2_COLUMNS = [
 ];
 
 const PRODUCT_V2_COLUMNS = [
+  ["category_id", "INTEGER"],
   ["min_qty", "INTEGER NOT NULL DEFAULT 1"],
   ["duration_enabled", "INTEGER NOT NULL DEFAULT 0"],
   ["duration_days", "INTEGER NOT NULL DEFAULT 30"],
@@ -127,9 +130,22 @@ export async function ensureSchema(env) {
       )`);
     }
 
+    if (!tables.has("categories")) {
+      await runSafe(`CREATE TABLE IF NOT EXISTS categories (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        name_fa    TEXT NOT NULL,
+        name_en    TEXT NOT NULL,
+        icon       TEXT DEFAULT '📂',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        is_active  INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`);
+    }
+
     if (!tables.has("products")) {
       await runSafe(`CREATE TABLE IF NOT EXISTS products (
         id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        category_id      INTEGER,
         name_fa          TEXT NOT NULL,
         name_en          TEXT NOT NULL,
         description_fa   TEXT DEFAULT '',
@@ -295,6 +311,8 @@ export async function ensureSchema(env) {
       "CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)",
       "CREATE INDEX IF NOT EXISTS idx_users_active ON users(is_blocked, is_banned)",
       "CREATE INDEX IF NOT EXISTS idx_products_active ON products(is_active)",
+      "CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id, is_active)",
+      "CREATE INDEX IF NOT EXISTS idx_categories_sort ON categories(is_active, sort_order, id)",
       "CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, id DESC)",
       "CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id DESC)",
       "CREATE INDEX IF NOT EXISTS idx_orders_archive ON orders(is_archived, archive_batch_id, id DESC)",
@@ -935,9 +953,156 @@ export async function reviewTopupRequest(env, topupId, adminId, approve) {
   return { ok: true, request: claimed, balanceAfter, userLang };
 }
 
+// ---------------- Categories (Shop Sections) ----------------
+
+const EDITABLE_CATEGORY_FIELDS = new Set(["name_fa", "name_en", "icon", "sort_order"]);
+
+export async function listCategories(env, { activeOnly = false, limit = 50, offset = 0 } = {}) {
+  if (!env.DB) return [];
+  const where = activeOnly ? "WHERE c.is_active = 1" : "";
+  const prodJoinCond = activeOnly
+    ? "p.category_id = c.id AND p.is_active = 1"
+    : "p.category_id = c.id";
+  const { results } = await env.DB.prepare(
+    `SELECT c.*, COUNT(p.id) AS product_count
+     FROM categories c
+     LEFT JOIN products p ON ${prodJoinCond}
+     ${where}
+     GROUP BY c.id
+     ORDER BY c.sort_order ASC, c.id ASC
+     LIMIT ? OFFSET ?`
+  )
+    .bind(limit, offset)
+    .all();
+  return results || [];
+}
+
+export async function countCategories(env, { activeOnly = false } = {}) {
+  if (!env.DB) return 0;
+  const sql = activeOnly
+    ? "SELECT COUNT(*) AS c FROM categories WHERE is_active = 1"
+    : "SELECT COUNT(*) AS c FROM categories";
+  const row = await env.DB.prepare(sql).first();
+  return row?.c || 0;
+}
+
+export async function getCategory(env, id) {
+  if (!env.DB || !id) return null;
+  return env.DB.prepare(
+    `SELECT c.*,
+            (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id) AS product_count,
+            (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id AND p.is_active = 1) AS active_product_count
+     FROM categories c
+     WHERE c.id = ?`
+  )
+    .bind(id)
+    .first();
+}
+
+export async function createCategory(env, { name_fa, name_en = "", icon = "📂", sort_order = null }) {
+  if (!env.DB) throw new Error("D1 database (DB) is not bound");
+  let order = sort_order;
+  if (order === null || order === undefined) {
+    const row = await env.DB.prepare("SELECT COALESCE(MAX(sort_order), 0) AS m FROM categories").first();
+    order = (row?.m || 0) + 1;
+  }
+  const cleanFa = String(name_fa || "").trim() || `بخش ${order}`;
+  const cleanEn = String(name_en || "").trim() || cleanFa;
+  const cleanIcon = String(icon || "").trim() || "📂";
+  const { meta } = await env.DB.prepare(
+    `INSERT INTO categories (name_fa, name_en, icon, sort_order, is_active)
+     VALUES (?, ?, ?, ?, 1)`
+  )
+    .bind(cleanFa, cleanEn, cleanIcon, order)
+    .run();
+  return meta?.last_row_id;
+}
+
+export async function updateCategoryField(env, categoryId, field, value) {
+  if (!env.DB || !EDITABLE_CATEGORY_FIELDS.has(field)) return false;
+  const { meta } = await env.DB.prepare(`UPDATE categories SET ${field} = ? WHERE id = ?`)
+    .bind(value, categoryId)
+    .run();
+  return Boolean(meta?.changes);
+}
+
+export async function toggleCategoryActive(env, categoryId) {
+  if (!env.DB) return null;
+  return env.DB.prepare(
+    `UPDATE categories
+     SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END
+     WHERE id = ?
+     RETURNING *`
+  )
+    .bind(categoryId)
+    .first();
+}
+
+export async function deleteCategorySafe(env, categoryId) {
+  if (!env.DB || !categoryId) return { ok: false };
+  await env.DB.prepare("UPDATE products SET category_id = NULL WHERE category_id = ?").bind(categoryId).run();
+  const { meta } = await env.DB.prepare("DELETE FROM categories WHERE id = ?").bind(categoryId).run();
+  return { ok: Boolean(meta?.changes) };
+}
+
+/**
+ * Sets the exact number of ACTIVE shop sections (0..MAX_CATEGORIES):
+ * - Re-activates existing inactive categories first so custom names are preserved.
+ * - Creates default numbered sections if more are needed.
+ * - Deactivates trailing active categories if reducing count (without deleting products/names).
+ */
+export async function setCategoryCount(env, targetCount) {
+  if (!env.DB) return { ok: false, activeCount: 0, created: 0, activated: 0, deactivated: 0 };
+  const target = Math.max(0, Math.min(MAX_CATEGORIES, Math.trunc(Number(targetCount) || 0)));
+
+  const { results: allRows } = await env.DB.prepare(
+    "SELECT id, is_active, sort_order FROM categories ORDER BY sort_order ASC, id ASC"
+  ).all();
+  const all = allRows || [];
+  const active = all.filter((c) => Number(c.is_active) === 1);
+  const inactive = all.filter((c) => Number(c.is_active) !== 1);
+
+  let created = 0;
+  let activated = 0;
+  let deactivated = 0;
+
+  if (target < active.length) {
+    const toDisable = active.slice(target);
+    for (const c of toDisable) {
+      await env.DB.prepare("UPDATE categories SET is_active = 0 WHERE id = ?").bind(c.id).run();
+      deactivated++;
+    }
+  } else if (target > active.length) {
+    let need = target - active.length;
+    for (const c of inactive) {
+      if (need <= 0) break;
+      await env.DB.prepare("UPDATE categories SET is_active = 1 WHERE id = ?").bind(c.id).run();
+      activated++;
+      need--;
+    }
+    let nextOrder = all.reduce((m, c) => Math.max(m, Number(c.sort_order) || 0), 0);
+    let nextNum = active.length + activated;
+    while (need > 0) {
+      nextOrder++;
+      nextNum++;
+      await env.DB.prepare(
+        "INSERT INTO categories (name_fa, name_en, icon, sort_order, is_active) VALUES (?, ?, '📂', ?, 1)"
+      )
+        .bind(`بخش ${nextNum}`, `Section ${nextNum}`, nextOrder)
+        .run();
+      created++;
+      need--;
+    }
+  }
+
+  const activeCount = await countCategories(env, { activeOnly: true });
+  return { ok: true, activeCount, created, activated, deactivated };
+}
+
 // ---------------- Products ----------------
 
 const EDITABLE_PRODUCT_FIELDS = new Set([
+  "category_id",
   "name_fa",
   "name_en",
   "description_fa",
@@ -950,27 +1115,60 @@ const EDITABLE_PRODUCT_FIELDS = new Set([
   "image_url",
 ]);
 
-export async function listProducts(env, { activeOnly = true, limit = 50, offset = 0 } = {}) {
+export async function listProducts(env, { activeOnly = true, categoryId = undefined, limit = 50, offset = 0 } = {}) {
   if (!env.DB) return [];
-  const sql = activeOnly
-    ? "SELECT * FROM products WHERE is_active = 1 ORDER BY id DESC LIMIT ? OFFSET ?"
-    : "SELECT * FROM products ORDER BY id DESC LIMIT ? OFFSET ?";
-  const { results } = await env.DB.prepare(sql).bind(limit, offset).all();
+  const conds = [];
+  const params = [];
+  if (activeOnly) conds.push("p.is_active = 1");
+  if (categoryId === 0) {
+    conds.push(
+      "(p.category_id IS NULL OR NOT EXISTS (SELECT 1 FROM categories c2 WHERE c2.id = p.category_id AND c2.is_active = 1))"
+    );
+  } else if (categoryId !== undefined && categoryId !== null) {
+    conds.push("p.category_id = ?");
+    params.push(categoryId);
+  }
+  const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+  const { results } = await env.DB.prepare(
+    `SELECT p.*, c.name_fa AS cat_name_fa, c.name_en AS cat_name_en, c.icon AS cat_icon, c.is_active AS cat_is_active
+     FROM products p
+     LEFT JOIN categories c ON c.id = p.category_id
+     ${where}
+     ORDER BY p.id DESC LIMIT ? OFFSET ?`
+  )
+    .bind(...params, limit, offset)
+    .all();
   return results || [];
 }
 
-export async function countProducts(env, { activeOnly = true } = {}) {
+export async function countProducts(env, { activeOnly = true, categoryId = undefined } = {}) {
   if (!env.DB) return 0;
-  const sql = activeOnly
-    ? "SELECT COUNT(*) AS c FROM products WHERE is_active = 1"
-    : "SELECT COUNT(*) AS c FROM products";
-  const row = await env.DB.prepare(sql).first();
+  const conds = [];
+  const params = [];
+  if (activeOnly) conds.push("p.is_active = 1");
+  if (categoryId === 0) {
+    conds.push(
+      "(p.category_id IS NULL OR NOT EXISTS (SELECT 1 FROM categories c2 WHERE c2.id = p.category_id AND c2.is_active = 1))"
+    );
+  } else if (categoryId !== undefined && categoryId !== null) {
+    conds.push("p.category_id = ?");
+    params.push(categoryId);
+  }
+  const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+  const row = await env.DB.prepare(`SELECT COUNT(*) AS c FROM products p ${where}`).bind(...params).first();
   return row?.c || 0;
 }
 
 export async function getProduct(env, id) {
   if (!env.DB || !id) return null;
-  return env.DB.prepare("SELECT * FROM products WHERE id = ?").bind(id).first();
+  return env.DB.prepare(
+    `SELECT p.*, c.name_fa AS cat_name_fa, c.name_en AS cat_name_en, c.icon AS cat_icon, c.is_active AS cat_is_active
+     FROM products p
+     LEFT JOIN categories c ON c.id = p.category_id
+     WHERE p.id = ?`
+  )
+    .bind(id)
+    .first();
 }
 
 export async function createProduct(env, data) {
