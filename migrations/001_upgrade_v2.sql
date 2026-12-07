@@ -15,7 +15,19 @@ ALTER TABLE users ADD COLUMN is_banned INTEGER NOT NULL DEFAULT 0;
 -- Mark pre-existing v1 users as returning users
 UPDATE users SET lang_selected = 1, visit_count = 2 WHERE visit_count = 1;
 
+-- Categories (shop sections)
+CREATE TABLE IF NOT EXISTS categories (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name_fa    TEXT NOT NULL,
+  name_en    TEXT NOT NULL,
+  icon       TEXT DEFAULT '📂',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active  INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Products additions
+ALTER TABLE products ADD COLUMN category_id INTEGER;
 ALTER TABLE products ADD COLUMN min_qty INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE products ADD COLUMN duration_enabled INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE products ADD COLUMN duration_days INTEGER NOT NULL DEFAULT 30;
@@ -106,6 +118,8 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by);
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE INDEX IF NOT EXISTS idx_users_active ON users(is_blocked, is_banned);
+CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_categories_sort ON categories(is_active, sort_order, id);
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, id DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_archive ON orders(is_archived, archive_batch_id, id DESC);

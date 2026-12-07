@@ -3,6 +3,7 @@
 
 import { t } from "./i18n.js";
 import {
+  MAX_CATEGORIES,
   MAX_ORDER_QTY,
   adjustWallet,
   approveOrder,
@@ -14,17 +15,21 @@ import {
   countArchivedOrders,
   countArchivedTopups,
   countBroadcastTargets,
+  countCategories,
   countOrders,
   countProducts,
   countTopupRequests,
   countUsers,
   countWalletTransactions,
+  createCategory,
   createProduct,
+  deleteCategorySafe,
   deleteProductSafe,
   fetchBroadcastBatch,
   getAdminCounters,
   getArchiveBatch,
   getArchiveSummary,
+  getCategory,
   getFullStats,
   getOrder,
   getProduct,
@@ -35,6 +40,7 @@ import {
   listArchiveBatches,
   listArchivedOrders,
   listArchivedTopups,
+  listCategories,
   listOrders,
   listProducts,
   listTopupRequests,
@@ -44,12 +50,15 @@ import {
   restoreArchiveBatch,
   reviewTopupRequest,
   searchUsers,
+  setCategoryCount,
   setProductDurationDays,
   setSetting,
   setState,
+  toggleCategoryActive,
   toggleProductActive,
   toggleProductDuration,
   toggleUserBan,
+  updateCategoryField,
   updateProductField,
 } from "./db.js";
 import { adminMenuKeyboard, kb, paginationRow } from "./keyboards.js";
@@ -80,6 +89,7 @@ import {
   userLink,
 } from "./utils.js";
 import {
+  categoryName,
   payMethodLabel,
   productName,
   sendReferralCommissionNotification,
@@ -105,6 +115,18 @@ const PRODUCT_FIELD_MAP = {
 const DURATION_PRESET_ROWS = [
   [1, 3, 7, 10],
   [14, 15, 20, 30],
+];
+
+const CATEGORY_FIELD_MAP = {
+  nf: { col: "name_fa", kind: "required", labelKey: "edit_name_fa" },
+  ne: { col: "name_en", kind: "required", labelKey: "edit_name_en" },
+  ic: { col: "icon", kind: "icon", labelKey: "cat_edit_icon" },
+  so: { col: "sort_order", kind: "sort", labelKey: "cat_edit_sort" },
+};
+
+const CAT_COUNT_PRESET_ROWS = [
+  [0, 2, 3, 4],
+  [5, 6, 8, 10],
 ];
 
 const ORDER_FILTERS = {
@@ -210,9 +232,10 @@ async function showAdminProducts(env, settings, chatId, lang, page = 0, sourceMs
 
   const rows = products.map((p) => {
     const icon = p.is_active ? (p.stock > 0 ? "✅" : "⚠️") : "🚫";
+    const catIcon = p.category_id && p.cat_icon ? `${p.cat_icon} ` : "";
     return [
       {
-        text: `${icon} #${p.id} ${truncate(productName(p, lang), 26)} — ${fmtPrice(p.price)} (${p.stock})`,
+        text: `${icon} ${catIcon}#${p.id} ${truncate(productName(p, lang), 24)} — ${fmtPrice(p.price)} (${p.stock})`,
         callback_data: `adm:p:${p.id}`,
       },
     ];
@@ -220,7 +243,10 @@ async function showAdminProducts(env, settings, chatId, lang, page = 0, sourceMs
 
   const nav = paginationRow(safePage, totalPages, "adm:prods:");
   if (nav) rows.push(nav);
-  rows.push([{ text: t(lang, "admin_add_product"), callback_data: "adm:add" }]);
+  rows.push([
+    { text: t(lang, "admin_add_product"), callback_data: "adm:add" },
+    { text: t(lang, "admin_categories_btn"), callback_data: "adm:cats:0" },
+  ]);
   rows.push([{ text: t(lang, "back"), callback_data: "menu:admin" }]);
 
   return renderView(env, chatId, sourceMsg, t(lang, "manage_products_title", { total }), kb(rows));
@@ -242,9 +268,13 @@ async function showAdminProductDetail(env, settings, chatId, lang, productId, so
   const minQty = Math.max(1, Number(p.min_qty) || 1);
   const durOn = Number(p.duration_enabled) === 1;
   const durDays = Math.max(1, Math.min(30, Number(p.duration_days) || 30));
+  const catTextRaw = p.category_id && (p.cat_name_fa || p.cat_name_en)
+    ? `${p.cat_icon || "📂"} ${lang === "en" ? p.cat_name_en || p.cat_name_fa : p.cat_name_fa || p.cat_name_en}${Number(p.cat_is_active) === 1 ? "" : " (🚫)"}`
+    : t(lang, "cat_none_label");
   const text = t(lang, "admin_prod_detail", {
     id: p.id,
     status: p.is_active ? t(lang, "active_label") : t(lang, "inactive_label"),
+    category: esc(catTextRaw),
     name_fa: esc(p.name_fa || "—"),
     name_en: esc(p.name_en || "—"),
     price: fmtPrice(p.price),
@@ -271,6 +301,7 @@ async function showAdminProductDetail(env, settings, chatId, lang, productId, so
       { text: t(lang, "edit_stock"), callback_data: `adm:pe:${p.id}:st` },
       { text: t(lang, "edit_image"), callback_data: `adm:pe:${p.id}:im` },
     ],
+    [{ text: t(lang, "edit_product_cat_btn", { name: truncate(catTextRaw, 24) }), callback_data: `adm:pcat:${p.id}` }],
     [
       { text: `${t(lang, "edit_min_qty")} (${minQty})`, callback_data: `adm:pe:${p.id}:mq` },
       {
@@ -290,6 +321,175 @@ async function showAdminProductDetail(env, settings, chatId, lang, productId, so
   ];
 
   return renderView(env, chatId, sourceMsg, text, kb(rows));
+}
+
+async function showProductCategoryPicker(env, chatId, lang, productId, sourceMsg = null) {
+  const p = await getProduct(env, productId);
+  if (!p) {
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "product_not_found"),
+      kb([[{ text: t(lang, "back"), callback_data: "adm:prods:0" }]])
+    );
+  }
+  const cats = await listCategories(env, { activeOnly: false, limit: MAX_CATEGORIES + 20, offset: 0 });
+  const rows = [];
+  for (const c of cats) {
+    const selected = Number(p.category_id) === Number(c.id);
+    const statusTag = Number(c.is_active) === 1 ? "" : " 🚫";
+    rows.push([
+      {
+        text: `${selected ? "✅ " : ""}${c.icon || "📂"} ${truncate(categoryName(c, lang), 26)}${statusTag}`,
+        callback_data: `adm:pcats:${p.id}:${c.id}`,
+      },
+    ]);
+  }
+  rows.push([
+    {
+      text: `${!p.category_id ? "✅ " : ""}📦 ${t(lang, "cat_none_label")}`,
+      callback_data: `adm:pcats:${p.id}:0`,
+    },
+  ]);
+  if (!cats.length) {
+    rows.push([{ text: t(lang, "admin_categories_btn"), callback_data: "adm:cats:0" }]);
+  }
+  rows.push([{ text: t(lang, "back"), callback_data: `adm:p:${p.id}` }]);
+  return renderView(
+    env,
+    chatId,
+    sourceMsg,
+    t(lang, "pick_product_cat_title", { id: p.id, product: esc(productName(p, lang)) }),
+    kb(rows)
+  );
+}
+
+// ---------------- Categories (Shop Sections) ----------------
+
+async function showAdminCategories(env, settings, chatId, lang, page = 0, sourceMsg = null) {
+  const pageSize = Math.max(getPageSize(settings), 8);
+  const [total, active] = await Promise.all([
+    countCategories(env, { activeOnly: false }),
+    countCategories(env, { activeOnly: true }),
+  ]);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const cats = await listCategories(env, { activeOnly: false, limit: pageSize, offset: safePage * pageSize });
+
+  const mode = active > 0 ? t(lang, "shop_mode_multi", { active }) : t(lang, "shop_mode_single");
+  const header = t(lang, "admin_cats_title", { active, total, mode });
+
+  const rows = [
+    [{ text: t(lang, "btn_set_cat_count", { active }), callback_data: "adm:catcnt" }],
+    [{ text: t(lang, "btn_add_cat"), callback_data: "adm:catadd" }],
+  ];
+
+  if (!cats.length) {
+    rows.push([{ text: t(lang, "back"), callback_data: "menu:admin" }]);
+    return renderView(env, chatId, sourceMsg, `${header}\n\n${t(lang, "admin_cats_empty")}`, kb(rows));
+  }
+
+  for (const c of cats) {
+    const st = Number(c.is_active) === 1 ? "✅" : "🚫";
+    rows.push([
+      {
+        text: `${st} ${c.icon || "📂"} ${truncate(categoryName(c, lang), 24)} (${c.product_count || 0})`,
+        callback_data: `adm:cat:${c.id}`,
+      },
+    ]);
+  }
+
+  const nav = paginationRow(safePage, totalPages, "adm:cats:");
+  if (nav) rows.push(nav);
+  rows.push([{ text: t(lang, "back"), callback_data: "menu:admin" }]);
+  return renderView(env, chatId, sourceMsg, header, kb(rows));
+}
+
+async function showAdminCategoryDetail(env, chatId, lang, categoryId, sourceMsg = null) {
+  const c = await getCategory(env, categoryId);
+  if (!c) {
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "cat_not_found"),
+      kb([[{ text: t(lang, "back"), callback_data: "adm:cats:0" }]])
+    );
+  }
+  const active = Number(c.is_active) === 1;
+  const text = t(lang, "cat_detail_text", {
+    id: c.id,
+    status: active ? t(lang, "active_label") : t(lang, "inactive_label"),
+    icon: esc(c.icon || "📂"),
+    name_fa: esc(c.name_fa || "—"),
+    name_en: esc(c.name_en || "—"),
+    sort_order: c.sort_order ?? 0,
+    total_prods: c.product_count || 0,
+    active_prods: c.active_product_count || 0,
+  });
+
+  const rows = [
+    [
+      { text: t(lang, "edit_name_fa"), callback_data: `adm:cate:${c.id}:nf` },
+      { text: t(lang, "edit_name_en"), callback_data: `adm:cate:${c.id}:ne` },
+    ],
+    [
+      { text: t(lang, "cat_edit_icon"), callback_data: `adm:cate:${c.id}:ic` },
+      { text: t(lang, "cat_edit_sort"), callback_data: `adm:cate:${c.id}:so` },
+    ],
+    [{ text: t(lang, "cat_view_prods_btn", { count: c.product_count || 0 }), callback_data: `adm:catp:${c.id}:0` }],
+    [
+      {
+        text: active ? t(lang, "toggle_deactivate") : t(lang, "toggle_activate"),
+        callback_data: `adm:cattog:${c.id}`,
+      },
+      { text: t(lang, "cat_delete_btn"), callback_data: `adm:catdel:${c.id}` },
+    ],
+    [{ text: t(lang, "back"), callback_data: "adm:cats:0" }],
+  ];
+  return renderView(env, chatId, sourceMsg, text, kb(rows));
+}
+
+async function showAdminCategoryProducts(env, settings, chatId, lang, categoryId, page = 0, sourceMsg = null) {
+  const c = await getCategory(env, categoryId);
+  if (!c) return showAdminCategories(env, settings, chatId, lang, 0, sourceMsg);
+  const pageSize = Math.max(getPageSize(settings), 6);
+  const total = await countProducts(env, { activeOnly: false, categoryId: c.id });
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const items = await listProducts(env, {
+    activeOnly: false,
+    categoryId: c.id,
+    limit: pageSize,
+    offset: safePage * pageSize,
+  });
+  const title = t(lang, "cat_prods_title", {
+    icon: esc(c.icon || "📂"),
+    name: esc(categoryName(c, lang)),
+    total,
+  });
+
+  const rows = [];
+  if (!items.length) {
+    rows.push([{ text: t(lang, "admin_products"), callback_data: "adm:prods:0" }]);
+    rows.push([{ text: t(lang, "back"), callback_data: `adm:cat:${c.id}` }]);
+    return renderView(env, chatId, sourceMsg, `${title}\n\n${t(lang, "cat_prods_empty")}`, kb(rows));
+  }
+
+  for (const p of items) {
+    const ic = Number(p.is_active) === 1 ? "✅" : "🚫";
+    rows.push([
+      {
+        text: `${ic} #${p.id} ${truncate(productName(p, lang), 24)} — ${fmtPrice(p.price)}`,
+        callback_data: `adm:p:${p.id}`,
+      },
+    ]);
+  }
+  const nav = paginationRow(safePage, totalPages, `adm:catp:${c.id}:`);
+  if (nav) rows.push(nav);
+  rows.push([{ text: t(lang, "back"), callback_data: `adm:cat:${c.id}` }]);
+  return renderView(env, chatId, sourceMsg, title, kb(rows));
 }
 
 // ---------------- Orders Management ----------------
@@ -1183,6 +1383,169 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
     return showAdminProductDetail(env, settings, chatId, lang, id, sourceMsg);
   }
 
+  if (data.startsWith("adm:pcat:")) {
+    await answerCb();
+    const id = parsePositiveId(data.slice("adm:pcat:".length));
+    if (!id) return showAdminProducts(env, settings, chatId, lang, 0, sourceMsg);
+    return showProductCategoryPicker(env, chatId, lang, id, sourceMsg);
+  }
+
+  if (data.startsWith("adm:pcats:")) {
+    const parts = data.split(":");
+    const pid = parsePositiveId(parts[2]);
+    const cid = parsePage(parts[3]);
+    if (!pid) {
+      await answerCb();
+      return showAdminProducts(env, settings, chatId, lang, 0, sourceMsg);
+    }
+    const nextCatId = cid > 0 ? cid : null;
+    if (nextCatId !== null) {
+      const cat = await getCategory(env, nextCatId);
+      if (!cat) {
+        await answerCb(t(lang, "cat_not_found"), true);
+        return showProductCategoryPicker(env, chatId, lang, pid, sourceMsg);
+      }
+    }
+    await updateProductField(env, pid, "category_id", nextCatId);
+    await answerCb(t(lang, "product_cat_saved"));
+    return showAdminProductDetail(env, settings, chatId, lang, pid, sourceMsg);
+  }
+
+  // ---- Categories (Shop Sections) ----
+  if (data.startsWith("adm:cats:")) {
+    await answerCb();
+    return showAdminCategories(env, settings, chatId, lang, parsePage(data.slice("adm:cats:".length)), sourceMsg);
+  }
+
+  if (data === "adm:catcnt") {
+    await answerCb();
+    const active = await countCategories(env, { activeOnly: true });
+    await setState(env, from.id, "cat_count", 0, {});
+    const presetRows = CAT_COUNT_PRESET_ROWS.map((row) =>
+      row.map((n) => ({
+        text: n === 0 ? t(lang, "cat_count_single_btn") : t(lang, "cat_count_unit", { n }),
+        callback_data: `adm:catcnts:${n}`,
+      }))
+    );
+    presetRows.push([{ text: t(lang, "cancel"), callback_data: "adm:cancel" }]);
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "cat_count_prompt", { active, max: MAX_CATEGORIES }),
+      kb(presetRows)
+    );
+  }
+
+  if (data.startsWith("adm:catcnts:")) {
+    const target = parseStrictInt(data.slice("adm:catcnts:".length), { min: 0, max: MAX_CATEGORIES });
+    if (target === null) {
+      await answerCb(t(lang, "invalid_cat_count", { max: MAX_CATEGORIES }), true);
+      return showAdminCategories(env, settings, chatId, lang, 0, sourceMsg);
+    }
+    const res = await setCategoryCount(env, target);
+    await clearState(env, from.id);
+    await answerCb(t(lang, "cat_count_updated", { active: res.activeCount }));
+    return showAdminCategories(env, settings, chatId, lang, 0, sourceMsg);
+  }
+
+  if (data === "adm:catadd") {
+    await answerCb();
+    await setState(env, from.id, "cat_add", 0, {});
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "cat_add_prompt_fa"),
+      kb([[{ text: t(lang, "cancel"), callback_data: "adm:cancel" }]])
+    );
+  }
+
+  if (data.startsWith("adm:cat:")) {
+    await answerCb();
+    const id = parsePositiveId(data.slice("adm:cat:".length));
+    if (!id) return showAdminCategories(env, settings, chatId, lang, 0, sourceMsg);
+    return showAdminCategoryDetail(env, chatId, lang, id, sourceMsg);
+  }
+
+  if (data.startsWith("adm:cate:")) {
+    await answerCb();
+    const parts = data.split(":");
+    const id = parsePositiveId(parts[2]);
+    const fCode = parts[3];
+    const spec = CATEGORY_FIELD_MAP[fCode];
+    if (!id || !spec) return showAdminCategories(env, settings, chatId, lang, 0, sourceMsg);
+    await setState(env, from.id, "cat_edit", 0, { categoryId: id, fieldCode: fCode });
+    const promptKey =
+      spec.kind === "icon"
+        ? "cat_edit_icon_prompt"
+        : spec.kind === "sort"
+          ? "cat_edit_sort_prompt"
+          : "edit_field_prompt_required";
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, promptKey, { label: t(lang, spec.labelKey) }),
+      kb([[{ text: t(lang, "cancel"), callback_data: "adm:cancel" }]])
+    );
+  }
+
+  if (data.startsWith("adm:cattog:")) {
+    const id = parsePositiveId(data.slice("adm:cattog:".length));
+    if (!id) {
+      await answerCb();
+      return;
+    }
+    const updated = await toggleCategoryActive(env, id);
+    if (!updated) {
+      await answerCb(t(lang, "cat_not_found"), true);
+      return showAdminCategories(env, settings, chatId, lang, 0, sourceMsg);
+    }
+    await answerCb(t(lang, "cat_updated", { id }));
+    return showAdminCategoryDetail(env, chatId, lang, id, sourceMsg);
+  }
+
+  if (data.startsWith("adm:catp:")) {
+    await answerCb();
+    const parts = data.split(":");
+    const id = parsePositiveId(parts[2]);
+    if (!id) return showAdminCategories(env, settings, chatId, lang, 0, sourceMsg);
+    return showAdminCategoryProducts(env, settings, chatId, lang, id, parsePage(parts[3]), sourceMsg);
+  }
+
+  if (data.startsWith("adm:catdel:")) {
+    await answerCb();
+    const id = parsePositiveId(data.slice("adm:catdel:".length));
+    const c = id ? await getCategory(env, id) : null;
+    if (!c) return showAdminCategories(env, settings, chatId, lang, 0, sourceMsg);
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "cat_delete_confirm", { id: c.id, name: esc(categoryName(c, lang)) }),
+      kb([
+        [{ text: t(lang, "yes_confirm"), callback_data: `adm:catdelc:${c.id}` }],
+        [{ text: t(lang, "cancel"), callback_data: `adm:cat:${c.id}` }],
+      ])
+    );
+  }
+
+  if (data.startsWith("adm:catdelc:")) {
+    const id = parsePositiveId(data.slice("adm:catdelc:".length));
+    if (!id) {
+      await answerCb();
+      return;
+    }
+    const res = await deleteCategorySafe(env, id);
+    if (!res.ok) {
+      await answerCb(t(lang, "cat_not_found"), true);
+    } else {
+      await answerCb(t(lang, "cat_deleted", { id }));
+    }
+    return showAdminCategories(env, settings, chatId, lang, 0, sourceMsg);
+  }
+
   if (data.startsWith("adm:pe:")) {
     await answerCb();
     const parts = data.split(":");
@@ -1818,6 +2181,9 @@ export async function handleAdminStateMessage(env, settings, msg, lang) {
   const adminStates = new Set([
     "add_product",
     "edit_product",
+    "cat_count",
+    "cat_add",
+    "cat_edit",
     "edit_setting",
     "user_search",
     "wallet_adjust",
@@ -1893,6 +2259,15 @@ export async function handleAdminStateMessage(env, settings, msg, lang) {
       const newId = await createProduct(env, data);
       await clearState(env, from.id);
       const displayName = lang === "en" ? data.name_en || data.name_fa : data.name_fa;
+      const catCount = await countCategories(env, { activeOnly: false });
+      const doneRows = [];
+      if (catCount > 0) {
+        doneRows.push([
+          { text: t(lang, "edit_product_cat_btn", { name: t(lang, "cat_none_label") }), callback_data: `adm:pcat:${newId}` },
+        ]);
+      }
+      doneRows.push([{ text: t(lang, "admin_products"), callback_data: `adm:p:${newId}` }]);
+      doneRows.push([{ text: t(lang, "admin_panel"), callback_data: "menu:admin" }]);
       await sendMessage(
         env,
         chatId,
@@ -1903,10 +2278,7 @@ export async function handleAdminStateMessage(env, settings, msg, lang) {
           stock: fmtPrice(data.stock),
           currency: esc(currencyLabel(settings, lang)),
         }),
-        kb([
-          [{ text: t(lang, "admin_products"), callback_data: `adm:p:${newId}` }],
-          [{ text: t(lang, "admin_panel"), callback_data: "menu:admin" }],
-        ])
+        kb(doneRows)
       );
       return true;
     }
@@ -1978,6 +2350,86 @@ export async function handleAdminStateMessage(env, settings, msg, lang) {
     await clearState(env, from.id);
     await sendMessage(env, chatId, t(lang, "product_updated", { id: productId }));
     await showAdminProductDetail(env, settings, chatId, lang, productId, null);
+    return true;
+  }
+
+  // ---- Set Shop Section Count ----
+  if (stateRow.state === "cat_count") {
+    const target = parseStrictInt(text, { min: 0, max: MAX_CATEGORIES });
+    if (target === null) {
+      await sendMessage(env, chatId, t(lang, "invalid_cat_count", { max: MAX_CATEGORIES }));
+      return true;
+    }
+    const res = await setCategoryCount(env, target);
+    await clearState(env, from.id);
+    await sendMessage(env, chatId, t(lang, "cat_count_updated", { active: res.activeCount }));
+    await showAdminCategories(env, settings, chatId, lang, 0, null);
+    return true;
+  }
+
+  // ---- Add Shop Section Wizard ----
+  if (stateRow.state === "cat_add") {
+    const d = stateRow.data || {};
+    if (stateRow.step === 0) {
+      if (!text) {
+        await sendMessage(env, chatId, t(lang, "invalid_empty"));
+        return true;
+      }
+      await setState(env, from.id, "cat_add", 1, { name_fa: truncate(text, 80) });
+      await sendMessage(
+        env,
+        chatId,
+        t(lang, "cat_add_prompt_en"),
+        kb([[{ text: t(lang, "cancel"), callback_data: "adm:cancel" }]])
+      );
+      return true;
+    }
+    if (!text) {
+      await sendMessage(env, chatId, t(lang, "invalid_empty"));
+      return true;
+    }
+    const nameEn = text === "-" ? d.name_fa : truncate(text, 80);
+    const newId = await createCategory(env, { name_fa: d.name_fa, name_en: nameEn });
+    await clearState(env, from.id);
+    const displayName = lang === "en" ? nameEn : d.name_fa;
+    await sendMessage(env, chatId, t(lang, "cat_added", { id: newId, name: esc(displayName) }));
+    await showAdminCategoryDetail(env, chatId, lang, newId, null);
+    return true;
+  }
+
+  // ---- Edit Shop Section Field ----
+  if (stateRow.state === "cat_edit") {
+    const { categoryId, fieldCode } = stateRow.data || {};
+    const spec = CATEGORY_FIELD_MAP[fieldCode];
+    if (!categoryId || !spec) {
+      await clearState(env, from.id);
+      return true;
+    }
+    let newVal;
+    if (spec.kind === "sort") {
+      const n = parseStrictInt(text, { min: 0, max: 9999 });
+      if (n === null) {
+        await sendMessage(env, chatId, t(lang, "invalid_number"));
+        return true;
+      }
+      newVal = n;
+    } else if (spec.kind === "icon") {
+      if (!text) {
+        await sendMessage(env, chatId, t(lang, "invalid_empty"));
+        return true;
+      }
+      newVal = text === "-" ? "📂" : truncate(text, 8);
+    } else {
+      if (!text) {
+        await sendMessage(env, chatId, t(lang, "invalid_empty"));
+        return true;
+      }
+      newVal = truncate(text, 80);
+    }
+    await updateCategoryField(env, categoryId, spec.col, newVal);
+    await clearState(env, from.id);
+    await sendMessage(env, chatId, t(lang, "cat_updated", { id: categoryId }));
+    await showAdminCategoryDetail(env, chatId, lang, categoryId, null);
     return true;
   }
 

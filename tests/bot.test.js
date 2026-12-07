@@ -1329,6 +1329,108 @@ test("Archive & Reset: moves orders & receipts into dated batch, preserves recei
   }
 });
 
+test("Multi-section shop: set section count (0..30), rename/icon/sort, assign products, safe delete & buyer browsing", async () => {
+  const h = createHarness();
+  try {
+    const admin = { id: 100, first_name: "Admin" };
+    const buyer = { id: 701, first_name: "Nima" };
+    await handleMessage(h.env, makeMsg(admin, "/start fa"));
+    await handleMessage(h.env, makeMsg(buyer, "/start fa"));
+
+    // 0 active categories -> buyer sees flat product list
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "menu:shop"));
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /محصولات فروشگاه/);
+
+    // Admin sets section count to 3 via preset (adm:catcnts:3)
+    await handleCallback(h.env, makeCb(admin, "adm:catcnt"));
+    await handleCallback(h.env, makeCb(admin, "adm:catcnts:3"));
+    let activeCount = (await h.DB.prepare("SELECT COUNT(*) AS c FROM categories WHERE is_active = 1").first()).c;
+    assert.equal(activeCount, 3);
+
+    // Rename section #1 (FA) & set icon 🎮 & sort_order 0
+    await handleCallback(h.env, makeCb(admin, "adm:cate:1:nf"));
+    await handleMessage(h.env, makeMsg(admin, "اکانت بازی"));
+    await handleCallback(h.env, makeCb(admin, "adm:cate:1:ic"));
+    await handleMessage(h.env, makeMsg(admin, "🎮"));
+    await handleCallback(h.env, makeCb(admin, "adm:cate:1:so"));
+    await handleMessage(h.env, makeMsg(admin, "0"));
+
+    // Add a 4th section manually via wizard
+    await handleCallback(h.env, makeCb(admin, "adm:catadd"));
+    await handleMessage(h.env, makeMsg(admin, "اشتراک ویژه"));
+    await handleMessage(h.env, makeMsg(admin, "VIP Plans"));
+    activeCount = (await h.DB.prepare("SELECT COUNT(*) AS c FROM categories WHERE is_active = 1").first()).c;
+    assert.equal(activeCount, 4);
+
+    // Assign demo product #1 to section #1 (🎮 اکانت بازی)
+    await handleCallback(h.env, makeCb(admin, "adm:pcat:1"));
+    await handleCallback(h.env, makeCb(admin, "adm:pcats:1:1"));
+    const p1 = await h.DB.prepare("SELECT category_id FROM products WHERE id = 1").first();
+    assert.equal(p1.category_id, 1);
+
+    // Lower section count via typed Persian digit ۲ -> keeps custom name & only deactivates extras
+    await handleCallback(h.env, makeCb(admin, "adm:catcnt"));
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(admin, "99")); // rejected (> 30)
+    assert.match(h.calls.find((c) => c.method === "sendMessage").body.text, /0 تا 30/);
+    await handleMessage(h.env, makeMsg(admin, "۲"));
+    activeCount = (await h.DB.prepare("SELECT COUNT(*) AS c FROM categories WHERE is_active = 1").first()).c;
+    const totalCount = (await h.DB.prepare("SELECT COUNT(*) AS c FROM categories").first()).c;
+    assert.equal(activeCount, 2);
+    assert.equal(totalCount, 4);
+
+    // Raise back to 3 -> re-activates existing row instead of creating duplicates!
+    await handleCallback(h.env, makeCb(admin, "adm:catcnts:3"));
+    assert.equal((await h.DB.prepare("SELECT COUNT(*) AS c FROM categories WHERE is_active = 1").first()).c, 3);
+    assert.equal((await h.DB.prepare("SELECT COUNT(*) AS c FROM categories").first()).c, 4);
+
+    // Buyer opens shop -> sees multi-section hub, uncategorized products & All Products
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "menu:shop"));
+    const shopView = h.calls.find((c) => c.method === "editMessageText");
+    assert.match(shopView.body.text, /بخش‌های فروشگاه/);
+    const shopBtns = shopView.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(shopBtns.includes("shop:cat:1:0"));
+    assert.ok(shopBtns.includes("shop:cat:0:0"), "Uncategorized products stay accessible");
+    assert.ok(shopBtns.includes("shop:all:0"), "All Products shortcut present");
+
+    // Buyer opens section #1 -> sees product #1, and opening product #1 shows section & back -> shop:cat:1:0
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "shop:cat:1:0"));
+    const catView = h.calls.find((c) => c.method === "editMessageText");
+    assert.match(catView.body.text, /اکانت بازی/);
+    assert.match(catView.body.text, /1 محصول/);
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "prod:1"));
+    const prodView = h.calls.find((c) => c.method === "editMessageText" || c.method === "sendMessage");
+    assert.match(prodView.body.text, /اکانت بازی/);
+    const prodBtns = prodView.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(prodBtns.includes("shop:cat:1:0"));
+
+    // Buyer opens All Products
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "shop:all:0"));
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /محصولات فروشگاه/);
+
+    // Deleting section #1 keeps product #1 intact with category_id = NULL
+    await handleCallback(h.env, makeCb(admin, "adm:catdelc:1"));
+    const p1After = await h.DB.prepare("SELECT id, category_id FROM products WHERE id = 1").first();
+    assert.ok(p1After);
+    assert.equal(p1After.category_id, null);
+
+    // Setting section count to 0 returns shop to flat single-section mode
+    await handleCallback(h.env, makeCb(admin, "adm:catcnts:0"));
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "menu:shop"));
+    assert.match(h.calls.find((c) => c.method === "editMessageText").body.text, /محصولات فروشگاه/);
+  } finally {
+    h.restore();
+  }
+});
+
+
 
 
 

@@ -28,6 +28,13 @@ export const texts = {
 
     // Shop & Products
     shop_title: "🛍️ <b>محصولات فروشگاه</b>\nیک محصول انتخاب کنید:",
+    shop_sections_title: "🛍️ <b>بخش‌های فروشگاه</b>\nیک بخش را انتخاب کنید:",
+    shop_section_header: "{icon} <b>{name}</b> ({total} محصول):",
+    shop_uncat_label: "📦 سایر محصولات",
+    shop_all_products_btn: "🛍️ همه محصولات ({total})",
+    shop_section_empty: "📭 فعلاً محصول فعالی در این بخش وجود ندارد.",
+    back_to_sections: "🔙 بازگشت به بخش‌ها",
+    product_category_line: "📂 بخش: <b>{name}</b>",
     no_products: "فعلاً محصولی موجود نیست. بعداً دوباره سر بزنید!",
     product_price: "💰 قیمت: <b>{price} {currency}</b>",
     product_stock: "📦 موجودی: {stock}",
@@ -166,6 +173,7 @@ export const texts = {
     admin_stats: "📊 آمار کامل",
     admin_products: "🛍️ مدیریت محصولات",
     admin_add_product: "➕ افزودن محصول",
+    admin_categories_btn: "📂 بخش‌های فروشگاه",
     admin_orders: "📦 مدیریت سفارش‌ها ({pending})",
     admin_topups: "💳 درخواست‌های شارژ ({pending})",
     admin_archive_btn: "🗂 بایگانی و صفر کردن",
@@ -254,6 +262,7 @@ export const texts = {
     admin_prod_detail:
       "🛍️ <b>مدیریت محصول #{id}</b>\n\n" +
       "وضعیت: <b>{status}</b>\n" +
+      "📂 بخش: <b>{category}</b>\n" +
       "🇮🇷 نام فارسی: {name_fa}\n" +
       "🇬🇧 نام انگلیسی: {name_en}\n" +
       "💰 قیمت: <b>{price} {currency}</b>\n" +
@@ -276,6 +285,54 @@ export const texts = {
     edit_price: "💰 قیمت",
     edit_stock: "📦 موجودی",
     edit_min_qty: "🔢 حداقل خرید",
+    edit_product_cat_btn: "📂 بخش: {name}",
+    cat_none_label: "بدون بخش (عمومی)",
+    pick_product_cat_title: "📂 <b>انتخاب بخش برای محصول #{id}</b>\n({product})\n\nروی بخش مورد نظر بزنید:",
+    product_cat_saved: "✅ بخش محصول ذخیره شد",
+
+    // Admin shop categories / sections
+    admin_cats_title:
+      "📂 <b>مدیریت بخش‌های فروشگاه</b>\n\n" +
+      "• بخش‌های فعال فعلی: <b>{active}</b> (کل: {total})\n" +
+      "• حالت فعلی فروشگاه: <b>{mode}</b>\n\n" +
+      "<i>می‌توانید تعداد بخش‌ها را مستقیم تغییر دهید یا بخش جدید اضافه و نام‌گذاری کنید.</i>",
+    shop_mode_multi: "چندبخشی ({active} بخش)",
+    shop_mode_single: "تک‌بخشی (لیست مستقیم محصولات)",
+    admin_cats_empty: "📭 هنوز بخشی تعریف نشده (فروشگاه در حالت تک‌بخشی است).",
+    btn_set_cat_count: "🔢 تغییر تعداد بخش‌ها ({active})",
+    btn_add_cat: "➕ افزودن بخش جدید",
+    cat_count_prompt:
+      "🔢 <b>تغییر تعداد بخش‌های فروشگاه</b>\n\n" +
+      "تعداد فعال فعلی: <b>{active}</b> بخش\n" +
+      "یکی از گزینه‌های زیر را بزنید یا عددی بین <b>۰ تا {max}</b> ارسال کنید:\n" +
+      "<i>(عدد 0 = حالت تک‌بخشی • کم کردن تعداد فقط بخش‌های اضافی را غیرفعال می‌کند و هیچ محصولی حذف نمی‌شود — برای لغو /cancel)</i>",
+    cat_count_single_btn: "0 (تک‌بخشی)",
+    cat_count_unit: "{n} بخش",
+    invalid_cat_count: "❌ لطفاً یک عدد صحیح بین 0 تا {max} وارد کنید:",
+    cat_count_updated: "✅ تعداد بخش‌های فعال به {active} بخش تغییر کرد",
+    cat_add_prompt_fa: "➕ <b>افزودن بخش جدید</b> (مرحله ۱ از ۲)\n\n👉 نام بخش را به <b>فارسی</b> بفرستید:\n<i>(برای لغو /cancel)</i>",
+    cat_add_prompt_en: "مرحله ۲ از ۲\n👉 نام بخش را به <b>انگلیسی</b> بفرستید:\n<i>(برای مشابه فارسی «-» بفرستید)</i>",
+    cat_added: "✅ بخش جدید «<b>{name}</b>» (#{id}) ساخته شد!",
+    cat_not_found: "❌ این بخش پیدا نشد.",
+    cat_detail_text:
+      "📂 <b>مدیریت بخش #{id}</b>\n\n" +
+      "وضعیت: <b>{status}</b>\n" +
+      "🎨 آیکون: {icon}\n" +
+      "🇮🇷 نام فارسی: <b>{name_fa}</b>\n" +
+      "🇬🇧 نام انگلیسی: <b>{name_en}</b>\n" +
+      "🔢 ترتیب نمایش: <b>{sort_order}</b>\n" +
+      "🛍️ محصولات این بخش: <b>{total_prods}</b> (فعال: {active_prods})",
+    cat_edit_icon: "🎨 آیکون",
+    cat_edit_sort: "🔢 ترتیب نمایش",
+    cat_view_prods_btn: "🛍️ محصولات این بخش ({count})",
+    cat_updated: "✅ بخش #{id} به‌روزرسانی شد.",
+    cat_delete_btn: "🗑 حذف بخش",
+    cat_delete_confirm: "⚠️ آیا از حذف بخش <b>#{id} ({name})</b> مطمئن هستید؟\n<i>محصولات این بخش حذف نمی‌شوند و به «بدون بخش» منتقل می‌شوند.</i>",
+    cat_deleted: "🗑 بخش #{id} حذف شد (محصولات حفظ شدند).",
+    cat_prods_title: "{icon} <b>محصولات بخش {name}</b> ({total} محصول):",
+    cat_prods_empty: "📭 هیچ محصولی در این بخش قرار ندارد.\nاز «مدیریت محصولات ← انتخاب محصول ← بخش» می‌توانید محصول اضافه کنید.",
+    cat_edit_icon_prompt: "🎨 ایموجی/آیکون جدید این بخش را ارسال کنید (مثلاً 🎮 یا 💎 یا 🔐 — برای پیش‌فرض «-»):",
+    cat_edit_sort_prompt: "🔢 عدد ترتیب نمایش را بفرستید (عدد کوچکتر بالاتر نمایش داده می‌شود — 0 تا 9999):",
     edit_duration_days: "📅 تنظیم مدت زمان (۱ تا ۳۰ روز)",
     btn_duration_on: "⏱ مدت زمان: ✅ {days} روز",
     btn_duration_off: "⏱ مدت زمان: ❌ خاموش",
@@ -500,6 +557,13 @@ export const texts = {
 
     // Shop & Products
     shop_title: "🛍️ <b>Shop Products</b>\nPlease select a product:",
+    shop_sections_title: "🛍️ <b>Shop Sections</b>\nChoose a section to browse:",
+    shop_section_header: "{icon} <b>{name}</b> ({total} product(s)):",
+    shop_uncat_label: "📦 Other Products",
+    shop_all_products_btn: "🛍️ All Products ({total})",
+    shop_section_empty: "📭 No active products in this section yet.",
+    back_to_sections: "🔙 Back to Sections",
+    product_category_line: "📂 Section: <b>{name}</b>",
     no_products: "No products available yet. Please check back later!",
     product_price: "💰 Price: <b>{price} {currency}</b>",
     product_stock: "📦 Stock: {stock}",
@@ -638,6 +702,7 @@ export const texts = {
     admin_stats: "📊 Statistics",
     admin_products: "🛍️ Manage Products",
     admin_add_product: "➕ Add Product",
+    admin_categories_btn: "📂 Shop Sections",
     admin_orders: "📦 Manage Orders ({pending})",
     admin_topups: "💳 Top-Up Requests ({pending})",
     admin_archive_btn: "🗂 Archive & Reset",
@@ -726,6 +791,7 @@ export const texts = {
     admin_prod_detail:
       "🛍️ <b>Manage Product #{id}</b>\n\n" +
       "Status: <b>{status}</b>\n" +
+      "📂 Section: <b>{category}</b>\n" +
       "🇮🇷 Name (FA): {name_fa}\n" +
       "🇬🇧 Name (EN): {name_en}\n" +
       "💰 Price: <b>{price} {currency}</b>\n" +
@@ -748,6 +814,54 @@ export const texts = {
     edit_price: "💰 Price",
     edit_stock: "📦 Stock",
     edit_min_qty: "🔢 Min Qty",
+    edit_product_cat_btn: "📂 Section: {name}",
+    cat_none_label: "Uncategorized (General)",
+    pick_product_cat_title: "📂 <b>Choose Section for Product #{id}</b>\n({product})\n\nTap a section:",
+    product_cat_saved: "✅ Product section updated",
+
+    // Admin shop categories / sections
+    admin_cats_title:
+      "📂 <b>Manage Shop Sections</b>\n\n" +
+      "• Active sections: <b>{active}</b> (total: {total})\n" +
+      "• Shop mode: <b>{mode}</b>\n\n" +
+      "<i>Set the exact number of sections anytime or add/rename sections individually.</i>",
+    shop_mode_multi: "Multi-section ({active} section(s))",
+    shop_mode_single: "Single flat product list",
+    admin_cats_empty: "📭 No sections created yet (shop shows a single product list).",
+    btn_set_cat_count: "🔢 Set Section Count ({active})",
+    btn_add_cat: "➕ Add New Section",
+    cat_count_prompt:
+      "🔢 <b>Set Number of Shop Sections</b>\n\n" +
+      "Current active: <b>{active}</b>\n" +
+      "Tap a preset below or send any integer from <b>0 to {max}</b>:\n" +
+      "<i>(0 = single flat list • lowering the count only hides extra sections without deleting products — /cancel to abort)</i>",
+    cat_count_single_btn: "0 (Single list)",
+    cat_count_unit: "{n} sec",
+    invalid_cat_count: "❌ Please enter a valid integer between 0 and {max}:",
+    cat_count_updated: "✅ Active shop sections set to {active}",
+    cat_add_prompt_fa: "➕ <b>Add New Section</b> (Step 1 of 2)\n\n👉 Send the section name in <b>Persian</b>:\n<i>(/cancel to abort)</i>",
+    cat_add_prompt_en: "Step 2 of 2\n👉 Send the section name in <b>English</b>:\n<i>(send '-' to reuse the Persian name)</i>",
+    cat_added: "✅ New section \"<b>{name}</b>\" (#{id}) created!",
+    cat_not_found: "❌ Section not found.",
+    cat_detail_text:
+      "📂 <b>Manage Section #{id}</b>\n\n" +
+      "Status: <b>{status}</b>\n" +
+      "🎨 Icon: {icon}\n" +
+      "🇮🇷 Name (FA): <b>{name_fa}</b>\n" +
+      "🇬🇧 Name (EN): <b>{name_en}</b>\n" +
+      "🔢 Sort order: <b>{sort_order}</b>\n" +
+      "🛍️ Products in section: <b>{total_prods}</b> (active: {active_prods})",
+    cat_edit_icon: "🎨 Icon",
+    cat_edit_sort: "🔢 Sort Order",
+    cat_view_prods_btn: "🛍️ Products in Section ({count})",
+    cat_updated: "✅ Section #{id} updated.",
+    cat_delete_btn: "🗑 Delete Section",
+    cat_delete_confirm: "⚠️ Delete section <b>#{id} ({name})</b>?\n<i>Products will NOT be deleted — they become uncategorized.</i>",
+    cat_deleted: "🗑 Section #{id} deleted (products kept).",
+    cat_prods_title: "{icon} <b>Products in {name}</b> ({total}):",
+    cat_prods_empty: "📭 No products assigned to this section yet.\nOpen Manage Products → select a product → Section to assign one.",
+    cat_edit_icon_prompt: "🎨 Send the new emoji/icon for this section (e.g. 🎮, 💎, 🔐 — send '-' for default):",
+    cat_edit_sort_prompt: "🔢 Send the sort order integer (smaller shows first — 0 to 9999):",
     edit_duration_days: "📅 Set Duration (1–30 days)",
     btn_duration_on: "⏱ Duration: ✅ {days}d",
     btn_duration_off: "⏱ Duration: ❌ OFF",
