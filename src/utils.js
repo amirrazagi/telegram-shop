@@ -177,3 +177,10 @@ export function userLink(userId, name, username) {
   const suffix = uname ? ` (@${esc(uname)})` : "";
   return `<a href="tg://user?id=${esc(userId)}">${label}</a>${suffix}`;
 }
+
+/**
+ * Returns YYYY-MM-DD in Iran Standard Time (UTC+03:30) for daily per-server VPN test limits.
+ */
+export function iranDateKey(nowMs = Date.now()) {
+  return new Date(nowMs + 210 * 60 * 1000).toISOString().slice(0, 10);
+}

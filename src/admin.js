@@ -96,6 +96,7 @@ import {
   statusLabel,
   txTypeLabel,
 } from "./views.js";
+import { handleVpnAdminCallback, handleVpnAdminStateMessage } from "./vpn.js";
 
 // Keeps each Worker invocation well under Cloudflare Workers Free Tier's 50-subrequest limit.
 export const BROADCAST_BATCH_SIZE = 30;
@@ -523,9 +524,10 @@ async function showAdminOrders(env, settings, chatId, lang, filterCode = "a", pa
   const iconMap = { pending: "⏳", paid: "✅", cancelled: "❌" };
   for (const o of orders) {
     const ic = o.status === "paid" && (o.delivery_count || 0) > 0 ? "📬" : iconMap[o.status] || "⏳";
+    const unitTag = (o.vpn_gb || 0) > 0 ? ` ${o.vpn_gb}G` : ` ×${o.quantity || 1}`;
     rows.push([
       {
-        text: `${ic} #${o.id} ${truncate(productName(o, lang), 18)} ×${o.quantity || 1} — ${fmtPrice(o.total_price)}`,
+        text: `${ic} #${o.id} ${truncate(productName(o, lang), 18)}${unitTag} — ${fmtPrice(o.total_price)}`,
         callback_data: `adm:o:${o.id}`,
       },
     ]);
@@ -569,7 +571,8 @@ async function showAdminOrderDetail(env, settings, chatId, lang, orderId, source
     product: esc(productName(o, lang)),
     qty: o.quantity || 1,
     duration_line:
-      (o.duration_days || 0) > 0 ? `\n${t(lang, "product_duration_line", { days: o.duration_days })}` : "",
+      ((o.vpn_gb || 0) > 0 ? `\n${t(lang, "vpn_order_gb_line", { gb: o.vpn_gb })}` : "") +
+      ((o.duration_days || 0) > 0 ? `\n${t(lang, "product_duration_line", { days: o.duration_days })}` : ""),
     price: fmtPrice(o.total_price),
     currency: cur,
     method: payMethodLabel(lang, o.payment_method),
@@ -905,9 +908,10 @@ async function showArchivedOrders(env, settings, chatId, lang, batchId = 0, page
   const iconMap = { pending: "⏳", paid: "✅", cancelled: "❌" };
   for (const o of orders) {
     const ic = o.status === "paid" && (o.delivery_count || 0) > 0 ? "📬" : iconMap[o.status] || "⏳";
+    const unitTag = (o.vpn_gb || 0) > 0 ? ` ${o.vpn_gb}G` : ` ×${o.quantity || 1}`;
     rows.push([
       {
-        text: `${ic} #${o.id} ${truncate(productName(o, lang), 18)} ×${o.quantity || 1} — ${fmtPrice(o.total_price)}`,
+        text: `${ic} #${o.id} ${truncate(productName(o, lang), 18)}${unitTag} — ${fmtPrice(o.total_price)}`,
         callback_data: `adm:ao:${o.id}:${batchId}:${safePage}`,
       },
     ]);
@@ -944,7 +948,8 @@ async function showArchivedOrderDetail(env, settings, chatId, lang, orderId, bat
       product: esc(productName(o, lang)),
       qty: o.quantity || 1,
       duration_line:
-        (o.duration_days || 0) > 0 ? `\n${t(lang, "product_duration_line", { days: o.duration_days })}` : "",
+        ((o.vpn_gb || 0) > 0 ? `\n${t(lang, "vpn_order_gb_line", { gb: o.vpn_gb })}` : "") +
+        ((o.duration_days || 0) > 0 ? `\n${t(lang, "product_duration_line", { days: o.duration_days })}` : ""),
       price: fmtPrice(o.total_price),
       currency: cur,
       method: payMethodLabel(lang, o.payment_method),
@@ -1355,6 +1360,11 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
     await clearState(env, from.id);
     await answerCb(t(lang, "cancelled"));
     return showAdminPanel(env, settings, chatId, lang, sourceMsg);
+  }
+
+  // ---- VPN Servers & Test Subscription Pool ----
+  if (data.startsWith("adm:vpn")) {
+    return handleVpnAdminCallback(env, settings, cb, lang, data, answerCb);
   }
 
   // ---- Products ----
@@ -2173,6 +2183,7 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
 // ---------------- Admin Multi-step Message Handler ----------------
 
 export async function handleAdminStateMessage(env, settings, msg, lang) {
+  if (await handleVpnAdminStateMessage(env, settings, msg, lang)) return true;
   const from = msg.from;
   const chatId = msg.chat.id;
   const stateRow = await getState(env, from.id);

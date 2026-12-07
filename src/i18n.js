@@ -528,6 +528,135 @@ export const texts = {
       "✅ <b>ارسال همگانی کامل شد!</b>\n\n" +
       "✔️ موفق: <b>{ok}</b>\n" +
       "❌ ناموفق: <b>{fail}</b> (بلاک‌کرده جدید ثبت‌شده: {blocked})",
+
+    // VPN section & direct 1-tap global test server pool
+    vpn_menu_btn: "🔐 خرید VPN",
+    vpn_direct_test_btn: "🧪 دریافت سرور تست",
+    vpn_shop_shortcut_btn: "🔐 خرید VPN ({count} سرور)",
+    admin_vpn_btn: "🔐 مدیریت VPN",
+    admin_vpn_test_btn: "🧪 سرور تست",
+    vpn_disabled: "⚠️ بخش VPN در حال حاضر غیرفعال است.",
+    vpn_home_title:
+      "🔐 <b>سرویس‌های VPN</b>\n" +
+      "برای دریافت <b>فوری و مستقیم سرور تست</b> روی دکمهٔ «🧪 دریافت سرور تست» بزنید، یا برای <b>خرید پلن دلخواه (۱ تا ۱۰۰۰ گیگ • ۱ تا ۳۰ روز)</b> یک سرور انتخاب کنید:",
+    vpn_no_servers: "📭 هنوز سرور فروشی ثبت نشده است.",
+    vpn_server_not_found: "❌ سرور مورد نظر پیدا نشد یا غیرفعال است.",
+    vpn_price_gb_line: "💎 قیمت هر گیگ: <b>{price} {currency}</b>",
+    vpn_price_day_line: "📅 هزینه هر روز: <b>{price} {currency}</b>",
+    vpn_base_price_line: "🏷 هزینه پایه سرور: <b>{price} {currency}</b>",
+    vpn_range_gb_line: "📊 بازه حجم مجاز: <b>{min} تا {max} گیگابایت</b>",
+    vpn_range_days_line: "⏱ بازه مدت مجاز: <b>{min} تا {max} روز</b>",
+    vpn_buy_btn: "🛒 خرید پلن دلخواه (حجم و مدت)",
+    vpn_gb_unit: "{gb} گیگ",
+    vpn_custom_gb_btn: "✏️ وارد کردن حجم دلخواه ({min} تا {max} گیگ)",
+    vpn_custom_days_btn: "✏️ وارد کردن مدت دلخواه ({min} تا {max} روز)",
+    vpn_pick_gb_title:
+      "📊 <b>انتخاب حجم سرویس</b>\n\n" +
+      "🔐 سرور: <b>{server}</b>\n" +
+      "💎 هر گیگ: <b>{price_gb} {currency}</b>\n" +
+      "حجم دلخواه خود را بین <b>{min} تا {max} گیگابایت</b> انتخاب کنید:",
+    vpn_pick_days_title:
+      "⏱ <b>انتخاب مدت زمان سرویس</b>\n\n" +
+      "🔐 سرور: <b>{server}</b>\n" +
+      "📊 حجم انتخابی: <b>{gb} گیگابایت</b>\n" +
+      "مدت اعتبار را بین <b>{min} تا {max} روز</b> انتخاب کنید:",
+    vpn_custom_gb_prompt:
+      "✏️ <b>حجم دلخواه — {server}</b>\n\n" +
+      "یک عدد صحیح بین <b>{min}</b> تا <b>{max}</b> (گیگابایت) ارسال کنید (مثلاً: <code>75</code>).\n" +
+      "برای انصراف /cancel بفرستید.",
+    vpn_custom_days_prompt:
+      "✏️ <b>مدت دلخواه — {server} ({gb} GB)</b>\n\n" +
+      "یک عدد صحیح بین <b>{min}</b> تا <b>{max}</b> (روز) ارسال کنید (مثلاً: <code>25</code>).\n" +
+      "برای انصراف /cancel بفرستید.",
+    vpn_invalid_gb: "⚠️ حجم نامعتبر است. لطفاً یک عدد صحیح بین {min} تا {max} گیگابایت وارد کنید.",
+    vpn_invalid_days: "⚠️ مدت زمان نامعتبر است. لطفاً یک عدد صحیح بین {min} تا {max} روز وارد کنید.",
+    vpn_order_gb_line: "📊 حجم: <b>{gb} گیگابایت</b>",
+    vpn_order_gb_badge: " • 📊 {gb}G",
+    vpn_paid_manual_note: "📌 <i>سفارش‌های خرید VPN پس از تأیید پرداخت، توسط ادمین برای شما ارسال می‌شوند. (فقط سرور تست آنی تحویل داده می‌شود)</i>",
+    vpn_change_gb_btn: "📊 تغییر حجم",
+    vpn_change_days_btn: "⏱ تغییر مدت",
+    vpn_test_already_today: "⏰ شما امروز قبلاً سرور تست دریافت کرده‌اید! فردا (پس از ساعت ۰۰:۰۰) دوباره می‌توانید دریافت کنید.",
+    vpn_test_pool_empty: "😔 متأسفانه موجودی سرور تست در حال حاضر تمام شده است. لطفاً کمی بعد دوباره امتحان کنید.",
+    vpn_test_disabled_toast: "⚠️ دریافت سرور تست رایگان در حال حاضر غیرفعال است.",
+    vpn_test_delivered_toast: "✅ سرور تست برای شما ارسال شد!",
+    vpn_test_delivered_msg:
+      "🧪 <b>سرور تست رایگان شما آماده است!</b>\n\n" +
+      "🔗 لینک اشتراک (برای کپی روی آن ضربه بزنید):\n" +
+      "<code>{link}</code>{info}\n\n" +
+      "⏰ <i>هر کاربر روزی ۱ بار می‌تواند سرور تست دریافت کند.</i>",
+    vpn_pool_depleted_admin:
+      "⚠️ <b>اتمام موجودی سرور تست</b>\n\n" +
+      "موجودی لینک‌های سرور تست به <b>۰</b> رسید.\n" +
+      "برای افزودن لینک جدید روی دکمه زیر بزنید:",
+
+    // Admin VPN & global test pool management
+    admin_vpn_title:
+      "🔐 <b>مدیریت سرورهای VPN</b>\n\n" +
+      "🖥 سرورهای فروش: <b>{active}</b> فعال / <b>{total}</b> کل\n" +
+      "🧪 سرور تست آماده: <b>{avail}</b> | تحویل‌شده: <b>{used}</b> (امروز: <b>{today}</b>)",
+    vpn_add_server_btn: "➕ افزودن سرور VPN جدید",
+    admin_vpn_server_detail:
+      "🔐 <b>سرور VPN #{id}</b> ({status})\n\n" +
+      "🏳️ پرچم/آیکون: {flag}\n" +
+      "🇮🇷 نام فارسی: <b>{name_fa}</b>\n" +
+      "🇬🇧 نام انگلیسی: <b>{name_en}</b>\n" +
+      "💎 قیمت هر گیگ: <b>{price_gb} {currency}</b>\n" +
+      "📅 هزینه هر روز: <b>{price_day} {currency}</b>\n" +
+      "🏷 هزینه پایه: <b>{base_price} {currency}</b>\n" +
+      "📊 بازه حجم: <b>{min_gb} تا {max_gb} گیگ</b>\n" +
+      "⏱ بازه مدت: <b>{min_days} تا {max_days} روز</b>\n" +
+      "↕️ ترتیب نمایش: <b>{sort_order}</b>\n\n" +
+      "📝 توضیحات:\n<i>{desc}</i>",
+    vpn_manage_pool_btn: "💾 حافظه سرور تست ({count} آماده)",
+    vpn_add_links_btn: "➕ افزودن لینک سرور تست",
+    vpn_edit_flag: "🏳️ پرچم / آیکون",
+    vpn_edit_price_gb: "💎 قیمت هر گیگ",
+    vpn_edit_price_day: "📅 هزینه هر روز",
+    vpn_edit_base_price: "🏷 هزینه پایه",
+    vpn_edit_min_gb: "📊 حداقل حجم",
+    vpn_edit_max_gb: "📊 حداکثر حجم",
+    vpn_edit_min_days: "⏱ حداقل روز",
+    vpn_edit_max_days: "⏱ حداکثر روز",
+    vpn_edit_test_info_fa: "ℹ️ راهنمای تست (FA)",
+    vpn_edit_test_info_en: "ℹ️ راهنمای تست (EN)",
+    vpn_toggle_test_on: "🧪 سرور تست: فعال ✅ (خاموش کردن)",
+    vpn_toggle_test_off: "🧪 سرور تست: خاموش 🚫 (روشن کردن)",
+    vpn_edit_flag_prompt: "🏳️ ایموجی پرچم یا آیکون جدید را بفرستید (مثلاً 🇩🇪 یا 🇹🇷 یا <code>-</code> برای پیش‌فرض 🌐):",
+    vpn_edit_gb_prompt: "📊 مقدار جدید برای <b>{label}</b> را وارد کنید (عدد صحیح بین ۱ تا ۱۰۰۰ گیگ):",
+    vpn_edit_days_prompt: "⏱ مقدار جدید برای <b>{label}</b> را وارد کنید (عدد صحیح بین ۱ تا ۳۰ روز):",
+    vpn_add_step_fa: "➕ <b>افزودن سرور VPN (۱ از ۳)</b>\n\nنام <b>فارسی</b> سرور را وارد کنید (مثلاً: <code>سرور ترکیه</code>).\nبرای انصراف /cancel بفرستید.",
+    vpn_add_step_en: "➕ <b>افزودن سرور VPN (۲ از ۳)</b>\n\nنام <b>انگلیسی</b> سرور را وارد کنید (یا <code>-</code> برای کپی از فارسی):",
+    vpn_add_step_price: "➕ <b>افزودن سرور VPN (۳ از ۳)</b>\n\nقیمت هر <b>۱ گیگابایت</b> را به {currency} وارد کنید (مثلاً: <code>3000</code>):",
+    vpn_server_added: "✅ سرور <b>#{id} — {name}</b> اضافه شد! از منوی زیر می‌توانید تنظیمات آن را ویرایش کنید.",
+    vpn_server_updated: "✅ سرور #{id} بروزرسانی شد.",
+    vpn_delete_confirm: "🗑 آیا مطمئن هستید که سرور <b>#{id} ({name})</b> حذف شود؟",
+    vpn_deleted: "🗑 سرور #{id} حذف شد.",
+    vpn_has_orders: "⚠️ این سرور در {count} سفارش ثبت شده است و قابل حذف نیست. می‌توانید آن را غیرفعال کنید.",
+    admin_vpn_pool_title:
+      "🧪 <b>حافظه لینک‌های سرور تست</b> ({status})\n\n" +
+      "🟢 آماده تحویل: <b>{avail}</b>\n" +
+      "🔵 تحویل‌داده‌شده: <b>{used}</b> (امروز: <b>{today}</b>)\n" +
+      "ℹ️ متن راهنمای زیر لینک: <i>{info}</i>",
+    vpn_pool_empty_admin: "📭 هیچ لینک تستی در حافظه نیست. روی «➕ افزودن لینک سرور تست» بزنید و لینک‌ها را قرار دهید.",
+    vpn_add_links_prompt:
+      "➕ <b>افزودن لینک سرور تست</b>\n" +
+      "موجودی فعلی: <b>{avail}</b> عدد\n\n" +
+      "یک یا چند لینک اشتراک/کانفیگ بفرستید (<b>هر لینک در یک خط جداگانه</b>، حداکثر ۲۰۰ لینک در هر ارسال).\n" +
+      "وقتی کاربر روی «🧪 دریافت سرور تست» بزند، سریع و مستقیم بدون انتخاب لوکیشن تحویل داده می‌شود.\n" +
+      "لینک‌های تکراریِ استفاده‌نشده خودکار رد می‌شوند.\n" +
+      "برای انصراف /cancel بفرستید.",
+    vpn_links_added_summary:
+      "✅ <b>لینک‌های سرور تست ذخیره شدند!</b>\n\n" +
+      "➕ اضافه‌شده: <b>{added}</b> لینک\n" +
+      "⏭ تکراری ردشده: <b>{skipped}</b>\n" +
+      "💾 کل موجودی آماده: <b>{avail}</b> لینک",
+    vpn_link_deleted: "🗑 لینک حذف شد.",
+    vpn_pool_logs_btn: "📜 گزارش تست‌های تحویل‌شده ({count})",
+    vpn_pool_clear_btn: "🧹 پاک‌سازی همه لینک‌های آماده",
+    vpn_pool_clear_confirm: "⚠️ آیا همه <b>{count}</b> لینک تست استفاده‌نشده پاک شوند؟ (سوابق تحویل‌داده‌شده حفظ می‌شوند)",
+    vpn_pool_cleared: "🧹 {count} لینک استفاده‌نشده پاک شد.",
+    admin_vpn_logs_title: "📜 <b>گزارش دریافت سرور تست</b> (کل: {total})",
+    vpn_logs_empty: "📭 هنوز هیچ کاربری سرور تست دریافت نکرده است.",
   },
 
   en: {
@@ -1057,6 +1186,135 @@ export const texts = {
       "✅ <b>Broadcast finished!</b>\n\n" +
       "✔️ Sent: <b>{ok}</b>\n" +
       "❌ Failed: <b>{fail}</b> (newly marked blocked: {blocked})",
+
+    // VPN section & direct 1-tap global test server pool
+    vpn_menu_btn: "🔐 Buy VPN",
+    vpn_direct_test_btn: "🧪 Get Test Server",
+    vpn_shop_shortcut_btn: "🔐 Buy VPN ({count} server(s))",
+    admin_vpn_btn: "🔐 Manage VPN",
+    admin_vpn_test_btn: "🧪 Test Server",
+    vpn_disabled: "⚠️ The VPN section is currently disabled.",
+    vpn_home_title:
+      "🔐 <b>VPN Services</b>\n" +
+      "Tap <b>\"🧪 Get Test Server\"</b> for an <b>instant direct free test</b>, or choose a server below to <b>buy a custom plan (1–1000 GB • 1–30 days)</b>:",
+    vpn_no_servers: "📭 No paid VPN servers are available yet.",
+    vpn_server_not_found: "❌ Server not found or inactive.",
+    vpn_price_gb_line: "💎 Price per GB: <b>{price} {currency}</b>",
+    vpn_price_day_line: "📅 Price per day: <b>{price} {currency}</b>",
+    vpn_base_price_line: "🏷 Base fee: <b>{price} {currency}</b>",
+    vpn_range_gb_line: "📊 Volume range: <b>{min}–{max} GB</b>",
+    vpn_range_days_line: "⏱ Duration range: <b>{min}–{max} days</b>",
+    vpn_buy_btn: "🛒 Buy Custom Plan (GB & Days)",
+    vpn_gb_unit: "{gb} GB",
+    vpn_custom_gb_btn: "✏️ Custom volume ({min}–{max} GB)",
+    vpn_custom_days_btn: "✏️ Custom duration ({min}–{max} days)",
+    vpn_pick_gb_title:
+      "📊 <b>Choose Volume</b>\n\n" +
+      "🔐 Server: <b>{server}</b>\n" +
+      "💎 Per GB: <b>{price_gb} {currency}</b>\n" +
+      "Pick a volume between <b>{min} and {max} GB</b>:",
+    vpn_pick_days_title:
+      "⏱ <b>Choose Duration</b>\n\n" +
+      "🔐 Server: <b>{server}</b>\n" +
+      "📊 Volume: <b>{gb} GB</b>\n" +
+      "Pick a duration between <b>{min} and {max} days</b>:",
+    vpn_custom_gb_prompt:
+      "✏️ <b>Custom Volume — {server}</b>\n\n" +
+      "Send a whole number between <b>{min}</b> and <b>{max}</b> GB (e.g. <code>75</code>).\n" +
+      "Send /cancel to abort.",
+    vpn_custom_days_prompt:
+      "✏️ <b>Custom Duration — {server} ({gb} GB)</b>\n\n" +
+      "Send a whole number between <b>{min}</b> and <b>{max}</b> days (e.g. <code>25</code>).\n" +
+      "Send /cancel to abort.",
+    vpn_invalid_gb: "⚠️ Invalid volume. Please enter an integer between {min} and {max} GB.",
+    vpn_invalid_days: "⚠️ Invalid duration. Please enter an integer between {min} and {max} days.",
+    vpn_order_gb_line: "📊 Volume: <b>{gb} GB</b>",
+    vpn_order_gb_badge: " • 📊 {gb}G",
+    vpn_paid_manual_note: "📌 <i>Paid VPN plans are delivered manually by the admin after payment confirmation. (Only test servers are instant)</i>",
+    vpn_change_gb_btn: "📊 Change GB",
+    vpn_change_days_btn: "⏱ Change Days",
+    vpn_test_already_today: "⏰ You already claimed a test server today! Try again tomorrow (after 00:00 IRST).",
+    vpn_test_pool_empty: "😔 No test servers are currently left in stock. Please check back later.",
+    vpn_test_disabled_toast: "⚠️ Free test servers are currently disabled.",
+    vpn_test_delivered_toast: "✅ Test server delivered!",
+    vpn_test_delivered_msg:
+      "🧪 <b>Your free test server is ready!</b>\n\n" +
+      "🔗 Subscription link (tap to copy):\n" +
+      "<code>{link}</code>{info}\n\n" +
+      "⏰ <i>Each user can claim 1 test server per day.</i>",
+    vpn_pool_depleted_admin:
+      "⚠️ <b>Test Server Pool Depleted</b>\n\n" +
+      "The free test server pool has reached <b>0</b> links.\n" +
+      "Tap below to add more links:",
+
+    // Admin VPN & global test pool management
+    admin_vpn_title:
+      "🔐 <b>Manage VPN Servers</b>\n\n" +
+      "🖥 Paid servers: <b>{active}</b> active / <b>{total}</b> total\n" +
+      "🧪 Ready test links: <b>{avail}</b> | Delivered: <b>{used}</b> (today: <b>{today}</b>)",
+    vpn_add_server_btn: "➕ Add New VPN Server",
+    admin_vpn_server_detail:
+      "🔐 <b>VPN Server #{id}</b> ({status})\n\n" +
+      "🏳️ Flag/Icon: {flag}\n" +
+      "🇮🇷 Name (FA): <b>{name_fa}</b>\n" +
+      "🇬🇧 Name (EN): <b>{name_en}</b>\n" +
+      "💎 Price/GB: <b>{price_gb} {currency}</b>\n" +
+      "📅 Price/Day: <b>{price_day} {currency}</b>\n" +
+      "🏷 Base Fee: <b>{base_price} {currency}</b>\n" +
+      "📊 Volume range: <b>{min_gb}–{max_gb} GB</b>\n" +
+      "⏱ Duration range: <b>{min_days}–{max_days} days</b>\n" +
+      "↕️ Sort order: <b>{sort_order}</b>\n\n" +
+      "📝 Description:\n<i>{desc}</i>",
+    vpn_manage_pool_btn: "💾 Test Server Pool ({count} ready)",
+    vpn_add_links_btn: "➕ Add Test Server Links",
+    vpn_edit_flag: "🏳️ Flag / Icon",
+    vpn_edit_price_gb: "💎 Price / GB",
+    vpn_edit_price_day: "📅 Price / Day",
+    vpn_edit_base_price: "🏷 Base Fee",
+    vpn_edit_min_gb: "📊 Min GB",
+    vpn_edit_max_gb: "📊 Max GB",
+    vpn_edit_min_days: "⏱ Min Days",
+    vpn_edit_max_days: "⏱ Max Days",
+    vpn_edit_test_info_fa: "ℹ️ Test Note (FA)",
+    vpn_edit_test_info_en: "ℹ️ Test Note (EN)",
+    vpn_toggle_test_on: "🧪 Test Server: ON ✅ (Turn Off)",
+    vpn_toggle_test_off: "🧪 Test Server: OFF 🚫 (Turn On)",
+    vpn_edit_flag_prompt: "🏳️ Send the new flag/emoji icon (e.g. 🇩🇪, 🇹🇷, or <code>-</code> for 🌐):",
+    vpn_edit_gb_prompt: "📊 Enter the new value for <b>{label}</b> (integer 1–1000 GB):",
+    vpn_edit_days_prompt: "⏱ Enter the new value for <b>{label}</b> (integer 1–30 days):",
+    vpn_add_step_fa: "➕ <b>Add VPN Server (1/3)</b>\n\nEnter the <b>Persian</b> server name (e.g. <code>سرور ترکیه</code>).\nSend /cancel to abort.",
+    vpn_add_step_en: "➕ <b>Add VPN Server (2/3)</b>\n\nEnter the <b>English</b> server name (or <code>-</code> to copy Persian):",
+    vpn_add_step_price: "➕ <b>Add VPN Server (3/3)</b>\n\nEnter the price per <b>1 GB</b> in {currency} (e.g. <code>3000</code>):",
+    vpn_server_added: "✅ Server <b>#{id} — {name}</b> added! Configure its settings below.",
+    vpn_server_updated: "✅ Server #{id} updated.",
+    vpn_delete_confirm: "🗑 Delete server <b>#{id} ({name})</b>?",
+    vpn_deleted: "🗑 Server #{id} deleted.",
+    vpn_has_orders: "⚠️ This server has {count} existing order(s) and cannot be deleted. You can deactivate it instead.",
+    admin_vpn_pool_title:
+      "🧪 <b>Test Server Link Pool</b> ({status})\n\n" +
+      "🟢 Ready to deliver: <b>{avail}</b>\n" +
+      "🔵 Delivered: <b>{used}</b> (today: <b>{today}</b>)\n" +
+      "ℹ️ Note below link: <i>{info}</i>",
+    vpn_pool_empty_admin: "📭 No unused test links in the pool. Tap \"➕ Add Test Server Links\" to upload links.",
+    vpn_add_links_prompt:
+      "➕ <b>Add Test Server Links</b>\n" +
+      "Current stock: <b>{avail}</b>\n\n" +
+      "Send one or more subscription/config links (<b>one per line</b>, up to 200 per batch).\n" +
+      "Users who tap \"🧪 Get Test Server\" receive one instantly and directly with no location picker.\n" +
+      "Exact unused duplicates are skipped automatically.\n" +
+      "Send /cancel to abort.",
+    vpn_links_added_summary:
+      "✅ <b>Test server links saved!</b>\n\n" +
+      "➕ Added: <b>{added}</b>\n" +
+      "⏭ Duplicates skipped: <b>{skipped}</b>\n" +
+      "💾 Total ready: <b>{avail}</b>",
+    vpn_link_deleted: "🗑 Link removed.",
+    vpn_pool_logs_btn: "📜 Claim History ({count})",
+    vpn_pool_clear_btn: "🧹 Clear All Unused Links",
+    vpn_pool_clear_confirm: "⚠️ Clear all <b>{count}</b> unused test links? (Claim history is preserved)",
+    vpn_pool_cleared: "🧹 Cleared {count} unused link(s).",
+    admin_vpn_logs_title: "📜 <b>Test Server Claim History</b> (total: {total})",
+    vpn_logs_empty: "📭 No users have claimed a test server yet.",
   },
 };
 
