@@ -1486,7 +1486,7 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     assert.equal(volumeServer.price_per_day, 500);
     assert.equal(unlimitedServer.price_per_user_month, 0);
     for (const [months, prices] of Object.entries({
-      1: [89000, 129000, 159000],
+      1: [100000, 200000, 247000],
       2: [189000, 269000, 339000],
       3: [259000, 369000, 459000],
     })) {

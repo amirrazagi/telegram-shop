@@ -1,6 +1,6 @@
 // Fixed VPN plan tariffs, stored as Toman amounts. These are the MRC retail prices.
 export const ECONOMY_PLAN_PRICES = Object.freeze({
-  1: Object.freeze({ 1: 89_000, 2: 129_000, 3: 159_000 }),
+  1: Object.freeze({ 1: 100_000, 2: 200_000, 3: 247_000 }),
   2: Object.freeze({ 1: 189_000, 2: 269_000, 3: 339_000 }),
   3: Object.freeze({ 1: 259_000, 2: 369_000, 3: 459_000 }),
 });
