@@ -42,6 +42,7 @@ export function mainMenuKeyboard(env, settings, lang, userId) {
     row3.push({ text: t(lang, "referral_btn"), callback_data: "menu:ref" });
   }
   rows.push(row3);
+  rows.push([{ text: t(lang, "testimonials_menu_btn"), callback_data: "menu:reviews" }]);
 
   rows.push([
     { text: t(lang, "support"), callback_data: "menu:support" },
@@ -66,6 +67,7 @@ export function adminMenuKeyboard(lang, counters = { pendingOrders: 0, pendingTo
   return kb([
     [{ text: t(lang, "admin_stats"), callback_data: "adm:stats" }],
     [{ text: t(lang, "admin_price_management_btn"), callback_data: "adm:prices" }],
+    [{ text: t(lang, "admin_testimonials_btn"), callback_data: "adm:reviews" }],
     [{ text: t(lang, "admin_vpn_btn"), callback_data: "adm:vpn:0" }],
     [
       { text: t(lang, "vpn_add_volume_server_btn"), callback_data: "adm:vpna:v" },

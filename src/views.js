@@ -13,8 +13,12 @@ import {
   countUserOrders,
   countUserTopups,
   countVpnServers,
+  countTestimonials,
+  listTestimonials,
   countWalletTransactions,
   createTopupRequest,
+  attachOrderReceipt,
+  getOrder,
   getCategory,
   getProduct,
   getState,
@@ -133,6 +137,34 @@ export async function showMaintenanceNotice(env, settings, chatId, lang, sourceM
   const custom = lang === "en" ? settings.maintenance_en : settings.maintenance_fa;
   const text = custom && custom.trim() ? esc(custom) : t(lang, "maintenance_notice");
   return renderView(env, chatId, sourceMsg, text);
+}
+
+export async function showTestimonials(env, settings, chatId, lang, page = 0, sourceMsg = null) {
+  const total = await countTestimonials(env);
+  if (!total) {
+    return renderView(
+      env,
+      chatId,
+      sourceMsg,
+      t(lang, "testimonials_gallery_empty"),
+      backKeyboard(lang, "menu:main")
+    );
+  }
+  const pageSize = 1;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const [testimonial] = await listTestimonials(env, { limit: 1, offset: safePage });
+  if (!testimonial) return renderView(env, chatId, sourceMsg, t(lang, "testimonials_gallery_empty"), backKeyboard(lang, "menu:main"));
+
+  const caption = `${t(lang, "testimonials_gallery_title")} (${safePage + 1}/${totalPages})${testimonial.caption ? `\n\n${esc(testimonial.caption)}` : ""}`;
+  const rows = [];
+  const nav = [];
+  if (safePage > 0) nav.push({ text: t(lang, "testimonial_prev_btn"), callback_data: `reviews:p:${safePage - 1}` });
+  if (safePage < totalPages - 1) nav.push({ text: t(lang, "testimonial_next_btn"), callback_data: `reviews:p:${safePage + 1}` });
+  if (nav.length) rows.push(nav);
+  rows.push([{ text: t(lang, "back"), callback_data: "menu:main" }]);
+  const keyboard = kb(rows);
+  return renderPhotoView(env, chatId, sourceMsg, testimonial.photo_file_id, caption, caption, keyboard);
 }
 
 export async function showAbout(env, settings, chatId, lang, sourceMsg = null) {
@@ -569,6 +601,7 @@ export async function handleConfirmOrder(
         });
   const userRows = [
     ...(paymentInfo?.copyButtons || []),
+    ...(paymentMethod === "wallet" ? [] : [[{ text: t(lang, "order_receipt_btn"), callback_data: `ord:receipt:${result.orderId}` }]]),
     [{ text: t(lang, "my_orders"), callback_data: "menu:orders" }],
     [{ text: t(lang, "main_menu_btn"), callback_data: "menu:main" }],
   ];
@@ -618,6 +651,21 @@ export async function handleConfirmOrder(
   }
 }
 
+export async function startOrderReceipt(env, settings, chatId, lang, userId, orderId, sourceMsg = null) {
+  const order = await getOrder(env, orderId);
+  if (!order || Number(order.user_id) !== Number(userId) || order.payment_method !== "manual" || order.status !== "pending" || Number(order.is_archived) === 1) {
+    return renderView(env, chatId, sourceMsg, t(lang, "order_receipt_unavailable"), backKeyboard(lang, "menu:orders"));
+  }
+  await setState(env, userId, "order_receipt", 0, { orderId: order.id });
+  return renderView(
+    env,
+    chatId,
+    sourceMsg,
+    t(lang, "order_receipt_prompt", { id: order.id }),
+    kb([[{ text: t(lang, "cancel"), callback_data: "menu:orders" }]])
+  );
+}
+
 export async function showMyOrders(env, settings, chatId, lang, userId, page = 0, sourceMsg = null) {
   const pageSize = getPageSize(settings);
   const total = await countUserOrders(env, userId);
@@ -639,16 +687,24 @@ export async function showMyOrders(env, settings, chatId, lang, userId, page = 0
       const gbBadge = (o.vpn_gb || 0) > 0 ? t(lang, "vpn_order_gb_badge", { gb: o.vpn_gb }) : "";
       const durBadge = (o.duration_days || 0) > 0 ? t(lang, "order_duration_badge", { days: o.duration_days }) : "";
       const delivBadge = (o.delivery_count || 0) > 0 ? t(lang, "order_delivered_badge") : "";
+      const receiptStatus = o.status === "pending" && o.payment_method === "manual"
+        ? `\n${t(lang, o.receipt_file_id || o.receipt_text ? "order_receipt_sent_status" : "order_receipt_missing_status")}`
+        : "";
       return (
         `<b>#${o.id}</b> • ${name}${qtyTxt}${gbBadge}${durBadge}${unlimitedBadge}\n` +
         `💰 ${fmtPrice(o.total_price)} ${cur} (${payMethodLabel(lang, o.payment_method)})\n` +
-        `${statusLabel(lang, o.status)}${delivBadge} • <i>${formatShortDate(o.created_at)}</i>`
+        `${statusLabel(lang, o.status)}${delivBadge} • <i>${formatShortDate(o.created_at)}</i>${receiptStatus}`
       );
     });
     text = `${t(lang, "my_orders_title")}\n\n${lines.join("\n\n")}`;
   }
 
   const rows = [];
+  for (const order of orders) {
+    if (order.status === "pending" && order.payment_method === "manual" && !order.receipt_file_id && !order.receipt_text) {
+      rows.push([{ text: `${t(lang, "order_receipt_btn")} #${order.id}`, callback_data: `ord:receipt:${order.id}` }]);
+    }
+  }
   const nav = paginationRow(safePage, totalPages, "ords:p:");
   if (nav) rows.push(nav);
   rows.push([{ text: t(lang, "vpn_menu_btn"), callback_data: "menu:vpn" }]);
@@ -941,10 +997,81 @@ export async function showUserTopups(env, settings, chatId, lang, userId, page =
  * Handles active multi-step user states (e.g. wallet top-up amount & receipt photo/text).
  * Returns true if the message was consumed.
  */
+async function handleOrderReceiptMessage(env, settings, msg, userRow, stateRow, lang) {
+  const chatId = msg.chat.id;
+  const photoFileId = extractPhotoFileId(msg);
+  const receiptText = String(photoFileId ? msg.caption || "" : msg.text || "").trim();
+  if (!photoFileId && !receiptText) {
+    await sendMessage(env, chatId, t(lang, "order_receipt_required"), kb([[{ text: t(lang, "cancel"), callback_data: "menu:orders" }]]));
+    return true;
+  }
+
+  const orderId = parseStrictInt(stateRow.data?.orderId, { min: 1 });
+  const order = orderId ? await getOrder(env, orderId) : null;
+  if (!order || Number(order.user_id) !== Number(userRow.id) || order.status !== "pending" || order.payment_method !== "manual" || Number(order.is_archived) === 1) {
+    await clearState(env, userRow.id);
+    await sendMessage(env, chatId, t(lang, "order_receipt_unavailable"), mainMenuKeyboard(env, settings, lang, userRow.id));
+    return true;
+  }
+
+  const saved = await attachOrderReceipt(env, {
+    orderId,
+    userId: userRow.id,
+    fileId: photoFileId || "",
+    receiptText,
+  });
+  if (!saved) {
+    await clearState(env, userRow.id);
+    await sendMessage(env, chatId, t(lang, "order_receipt_unavailable"), mainMenuKeyboard(env, settings, lang, userRow.id));
+    return true;
+  }
+
+  await clearState(env, userRow.id);
+  await sendMessage(
+    env,
+    chatId,
+    t(lang, "order_receipt_submitted", { id: orderId }),
+    kb([[{ text: t(lang, "my_orders"), callback_data: "menu:orders" }], [{ text: t(lang, "main_menu_btn"), callback_data: "menu:main" }]])
+  );
+
+  const admins = getAdminIds(env);
+  for (const adminId of admins) {
+    const adminLang = await getUserLangById(env, adminId, "fa");
+    const currency = esc(currencyLabel(settings, adminLang));
+    const receiptLine = receiptText
+      ? t(adminLang, "order_receipt_text_admin", { text: esc(truncate(receiptText, 200)) })
+      : "";
+    const caption = t(adminLang, "order_receipt_admin", {
+      id: orderId,
+      customer: userLink(userRow.id, userRow.first_name, userRow.username),
+      user_id: userRow.id,
+      product: esc(productName(order, adminLang)),
+      price: fmtPrice(order.total_price),
+      currency,
+      receipt_text: receiptLine,
+    });
+    const actionKeyboard = kb([
+      [{ text: t(adminLang, "btn_approve_and_deliver"), callback_data: `adm:opayd:${orderId}` }],
+      [
+        { text: t(adminLang, "btn_approve_order"), callback_data: `adm:opay:${orderId}` },
+        { text: t(adminLang, "btn_cancel_order"), callback_data: `adm:ocan:${orderId}` },
+      ],
+      [{ text: t(adminLang, "view_order_btn", { id: orderId }), callback_data: `adm:o:${orderId}` }],
+    ]);
+    if (photoFileId) {
+      const sent = await notifyUserPhoto(env, adminId, photoFileId, caption, actionKeyboard);
+      if (!sent.ok && !sent.blocked) await notifyUser(env, adminId, caption, actionKeyboard);
+    } else {
+      await notifyUser(env, adminId, caption, actionKeyboard);
+    }
+  }
+  return true;
+}
+
 export async function handleUserStateMessage(env, settings, msg, userRow, lang) {
   const stateRow = await getState(env, userRow.id);
   if (!stateRow) return false;
-  if (stateRow.state !== "topup_amount" && stateRow.state !== "topup_receipt") return false;
+  if (!["topup_amount", "topup_receipt", "order_receipt"].includes(stateRow.state)) return false;
 
   const chatId = msg.chat.id;
   const text = (msg.text || "").trim();
@@ -953,6 +1080,10 @@ export async function handleUserStateMessage(env, settings, msg, userRow, lang) 
     await clearState(env, userRow.id);
     await sendMessage(env, chatId, t(lang, "cancelled"), mainMenuKeyboard(env, settings, lang, userRow.id));
     return true;
+  }
+
+  if (stateRow.state === "order_receipt") {
+    return handleOrderReceiptMessage(env, settings, msg, userRow, stateRow, lang);
   }
 
   if (settings.wallet_enabled !== "1") {

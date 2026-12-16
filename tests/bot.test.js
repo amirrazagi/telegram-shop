@@ -322,6 +322,39 @@ test("Worker security: fail-closed /webhook, POST-only header /set-webhook, mini
 
 // ---------------- Bug Fix Tests ----------------
 
+test("Customer testimonials: admin can upload/delete review photos and users can browse the gallery", async () => {
+  const h = createHarness();
+  try {
+    const admin = { id: 100, first_name: "Admin" };
+    await handleMessage(h.env, makeMsg(admin, "/start fa"));
+    await handleCallback(h.env, makeCb(admin, "adm:reviews"));
+    await handleCallback(h.env, makeCb(admin, "adm:reviews:add"));
+    await handleMessage(h.env, makeMsg(admin, undefined, {
+      photo: [{ file_id: "testimonial-photo-id", width: 800, height: 600 }],
+      caption: "رضایت عالی",
+    }));
+
+    const stored = await h.DB.prepare("SELECT photo_file_id, caption FROM testimonials").first();
+    assert.deepEqual(stored, { photo_file_id: "testimonial-photo-id", caption: "رضایت عالی" });
+
+    const user = { id: 702, first_name: "Customer" };
+    await handleMessage(h.env, makeMsg(user, "/start fa"));
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(user, "menu:reviews"));
+    const galleryPhoto = h.calls.find((call) => call.method === "sendPhoto");
+    assert.ok(galleryPhoto);
+    assert.equal(galleryPhoto.body.photo, "testimonial-photo-id");
+    assert.match(galleryPhoto.body.caption, /رضایت عالی/);
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:reviewdel:1"));
+    await handleCallback(h.env, makeCb(admin, "adm:reviewdelc:1"));
+    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS count FROM testimonials").first().then((row) => row.count), 0);
+  } finally {
+    h.restore();
+  }
+});
+
 test("Bug fix: language selection answers callback query ONLY ONCE and shows welcome_new", async () => {
   const h = createHarness();
   try {
@@ -1872,4 +1905,51 @@ test("New-user welcome message uses the supplied MRC VPN marketing copy", () => 
   assert.match(texts.fa.welcome_new, /به دنیای خدمات MRC VPN خوش اومدی/);
   assert.match(texts.fa.welcome_new, /خرید انواع سرویس‌های VPN و گیمینگ/);
   assert.match(texts.fa.welcome_new, /کیفیت در کنار اعتماد/);
+});
+
+test("Card-transfer orders accept photo or tracking-code receipts and forward them to admins", async () => {
+  const h = createHarness();
+  try {
+    const buyer = { id: 717, first_name: "Receipt Buyer", language_code: "fa" };
+    await handleMessage(h.env, makeMsg(buyer, "/start fa"));
+
+    await handleCallback(h.env, makeCb(buyer, "cfm:1:1:m:receiptphoto"));
+    let view = h.calls.filter((call) => call.method === "editMessageText").at(-1).body;
+    const photoOrderId = Number((await h.DB.prepare("SELECT id FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(buyer.id).first()).id);
+    assert.ok(view.reply_markup.inline_keyboard.flat().some((button) => button.callback_data === `ord:receipt:${photoOrderId}`));
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, `ord:receipt:${photoOrderId}`));
+    view = h.calls.find((call) => call.method === "editMessageText").body;
+    assert.match(view.text, new RegExp(`#${photoOrderId}`));
+    await handleMessage(h.env, makeMsg(buyer, "", { photo: [{ file_id: "ORDER_RECEIPT_PHOTO" }], caption: "TX-Photo-7788" }));
+
+    let stored = await h.DB.prepare("SELECT receipt_file_id, receipt_text FROM orders WHERE id = ?").bind(photoOrderId).first();
+    assert.equal(stored.receipt_file_id, "ORDER_RECEIPT_PHOTO");
+    assert.equal(stored.receipt_text, "TX-Photo-7788");
+    const forwardedPhoto = h.calls.find((call) => call.method === "sendPhoto" && String(call.body.chat_id) === "100" && call.body.photo === "ORDER_RECEIPT_PHOTO");
+    assert.ok(forwardedPhoto, "Admin receives the attached payment receipt");
+    assert.ok(forwardedPhoto.body.reply_markup.inline_keyboard.flat().some((button) => button.callback_data === `adm:opay:${photoOrderId}`));
+    assert.ok(h.calls.some((call) => call.method === "sendMessage" && String(call.body.chat_id) === String(buyer.id) && /رسید پرداخت سفارش/.test(call.body.text || "")));
+
+    const admin = { id: 100, first_name: "Admin", language_code: "fa" };
+    await handleCallback(h.env, makeCb(admin, `adm:o:${photoOrderId}`));
+    view = h.calls.filter((call) => call.method === "editMessageText").at(-1).body;
+    assert.ok(view.reply_markup.inline_keyboard.flat().some((button) => button.callback_data === `adm:orp:${photoOrderId}`));
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, `adm:orp:${photoOrderId}`));
+    assert.ok(h.calls.some((call) => call.method === "sendPhoto" && call.body.photo === "ORDER_RECEIPT_PHOTO"));
+
+    await handleCallback(h.env, makeCb(buyer, "cfm:1:1:m:receipttext"));
+    const textOrderId = Number((await h.DB.prepare("SELECT id FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(buyer.id).first()).id);
+    await handleCallback(h.env, makeCb(buyer, `ord:receipt:${textOrderId}`));
+    h.clearCalls();
+    await handleMessage(h.env, makeMsg(buyer, "TRACKING-CODE-9911"));
+    stored = await h.DB.prepare("SELECT receipt_file_id, receipt_text FROM orders WHERE id = ?").bind(textOrderId).first();
+    assert.equal(stored.receipt_file_id, "");
+    assert.equal(stored.receipt_text, "TRACKING-CODE-9911");
+    assert.ok(h.calls.some((call) => call.method === "sendMessage" && String(call.body.chat_id) === "100" && /TRACKING-CODE-9911/.test(call.body.text || "")));
+  } finally {
+    h.restore();
+  }
 });
