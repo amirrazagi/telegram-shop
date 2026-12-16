@@ -1475,16 +1475,22 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     await handleMessage(h.env, makeMsg(admin, "Special Tunnel"));
 
     const servers = (await h.DB.prepare("SELECT * FROM vpn_servers ORDER BY id").all()).results;
-    assert.deepEqual(servers.map((s) => s.server_type), ["volume", "unlimited", "tunnel"]);
-    assert.equal(servers[0].price_per_gb, 2000);
-    assert.equal(servers[0].price_per_day, 500);
-    assert.equal(servers[1].price_per_user_month, 0);
+    assert.ok(servers.some((s) => s.name_fa === "نامحدود اقتصادی" && s.server_type === "unlimited"));
+    const volumeServer = servers.find((s) => s.name_fa === "سرور حجمی");
+    const unlimitedServer = servers.find((s) => s.name_fa === "سرور نامحدود");
+    const tunnelServer = servers.find((s) => s.name_fa === "ویژه تانل");
+    assert.equal(volumeServer.server_type, "volume");
+    assert.equal(unlimitedServer.server_type, "unlimited");
+    assert.equal(tunnelServer.server_type, "tunnel");
+    assert.equal(volumeServer.price_per_gb, 2000);
+    assert.equal(volumeServer.price_per_day, 500);
+    assert.equal(unlimitedServer.price_per_user_month, 0);
     for (const [months, prices] of Object.entries({
       1: [100000, 140000, 175000],
       2: [200000, 245000, 285000],
       3: [255000, 310000, 370000],
     })) {
-      prices.forEach((price, index) => assert.equal(vpnUnlimitedPlanPrice(servers[1], Number(months), index + 1), price));
+      prices.forEach((price, index) => assert.equal(vpnUnlimitedPlanPrice(unlimitedServer, Number(months), index + 1), price));
     }
 
     h.clearCalls();
@@ -1496,10 +1502,10 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     }
 
     // Legacy custom prices/base fees do not affect the fixed economy plan matrix.
-    await h.DB.prepare("UPDATE vpn_servers SET base_price = 1234, price_per_user_month = 5000 WHERE id = ?").bind(servers[1].id).run();
+    await h.DB.prepare("UPDATE vpn_servers SET base_price = 1234, price_per_user_month = 5000 WHERE id = ?").bind(unlimitedServer.id).run();
 
     // Volume purchase combines the selected data amount and days at the two admin-set rates.
-    const volumeId = servers[0].id;
+    const volumeId = volumeServer.id;
     await handleCallback(h.env, makeCb(buyer, `vpn:s:${volumeId}`));
     await handleCallback(h.env, makeCb(buyer, `vpn:gb:${volumeId}`));
     await handleCallback(h.env, makeCb(buyer, `vpn:day:${volumeId}:5`));
@@ -1515,7 +1521,7 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     assert.equal(volumeOrder.duration_days, 3);
 
     // Economy plans select 1/2/3 months and 1/2/3 users with the fixed nine-price matrix.
-    const unlimitedId = servers[1].id;
+    const unlimitedId = unlimitedServer.id;
     await handleCallback(h.env, makeCb(buyer, `vpn:s:${unlimitedId}`));
     h.clearCalls();
     await handleCallback(h.env, makeCb(buyer, `vpn:um:${unlimitedId}`));
@@ -1548,7 +1554,7 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     assert.match(myOrders, /3کاربر/);
 
     // Special tunnel has fixed one-user tariffs for 1/2/3 months, with no user-count step.
-    const tunnelId = servers[2].id;
+    const tunnelId = tunnelServer.id;
     // Special pricing is fixed by the plan, not by the configurable economy rate column.
     await h.DB.prepare("UPDATE vpn_servers SET price_per_user_month = 1234567 WHERE id = ?").bind(tunnelId).run();
     await handleCallback(h.env, makeCb(buyer, `vpn:s:${tunnelId}`));
@@ -1604,15 +1610,17 @@ test("28. ensureSchema auto-migrates legacy DB with VPN tables & seeds starter s
     const buyer = { id: 500, first_name: "Ali", language_code: "fa" };
     await handleMessage(h.env, makeMsg(buyer, "/start"));
 
-    // Two starter servers seeded automatically on upgrade, and new order/server columns self-migrate.
+    // Starter volume servers and the default economy unlimited server are seeded once on upgrade.
     const orderCols = (await h.DB.prepare("PRAGMA table_info(orders)").all()).results.map((col) => col.name);
     assert.ok(orderCols.includes("vpn_months"));
     assert.ok(orderCols.includes("vpn_users"));
-    const rows = (await h.DB.prepare("SELECT id, name_fa, flag, price_per_user_month FROM vpn_servers ORDER BY id ASC").all()).results;
-    assert.equal(rows.length, 2);
+    const rows = (await h.DB.prepare("SELECT id, name_fa, flag, server_type, price_per_user_month FROM vpn_servers ORDER BY id ASC").all()).results;
+    assert.equal(rows.length, 3);
     assert.equal(rows[0].flag, "🇩🇪");
     assert.equal(rows[1].flag, "🇳🇱");
     assert.equal(rows[0].price_per_user_month, 0);
+    assert.equal(rows[2].name_fa, "نامحدود اقتصادی");
+    assert.equal(rows[2].server_type, "unlimited");
 
     // Deleting starter servers does NOT re-seed them on next ensureSchema run
     await h.DB.prepare("DELETE FROM vpn_servers").run();

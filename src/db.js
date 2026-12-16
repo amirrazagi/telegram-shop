@@ -10,6 +10,19 @@ import { isUnlimitedVpnServer, vpnUnlimitedPlanPrice } from "./vpn-pricing.js";
 const migratedDbs = new WeakSet();
 const migratingDbs = new WeakMap();
 
+async function ensureDefaultEconomyServer(db) {
+  const seeded = await db.prepare("SELECT value FROM settings WHERE key = 'vpn_economy_default_seeded'").first();
+  if (seeded) return;
+  await db.prepare(
+    `INSERT INTO vpn_servers
+       (name_fa, name_en, flag, description_fa, description_en, server_type, price_per_user_month, price_per_gb, price_per_day, base_price, min_gb, max_gb, min_days, max_days, sort_order, is_active)
+     SELECT 'نامحدود اقتصادی', 'Unlimited Economy', '🌐', 'اشتراک نامحدود اقتصادی؛ تعرفه‌ها بر اساس مدت و تعداد کاربران نمایش داده می‌شوند.', 'Economy unlimited plan with fixed duration and user-count tariffs.', 'unlimited', 0, 0, 0, 0, 1, 1000, 1, 30,
+       (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM vpn_servers), 1
+     WHERE NOT EXISTS (SELECT 1 FROM vpn_servers WHERE server_type = 'unlimited' AND name_fa = 'نامحدود اقتصادی')`
+  ).run();
+  await db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('vpn_economy_default_seeded', '1')").run();
+}
+
 const REQUIRED_TABLES = [
   "users",
   "categories",
@@ -123,6 +136,7 @@ export async function ensureSchema(env) {
       VPN_SERVER_V3_COLUMNS.every(([col]) => vpnServerCols.has(col));
 
     if (ready) {
+      await ensureDefaultEconomyServer(db);
       migratedDbs.add(db);
       return;
     }
@@ -474,6 +488,8 @@ export async function ensureSchema(env) {
         await runSafe("INSERT OR IGNORE INTO settings (key, value) VALUES ('vpn_seeded', '1')");
       }
     }
+
+    await ensureDefaultEconomyServer(db);
 
     migratedDbs.add(db);
   })();
