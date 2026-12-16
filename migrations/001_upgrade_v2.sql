@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS vpn_servers (
   flag           TEXT DEFAULT '🌐',
   description_fa TEXT DEFAULT '',
   description_en TEXT DEFAULT '',
+  server_type    TEXT NOT NULL DEFAULT 'volume',
+  price_per_user_month INTEGER NOT NULL DEFAULT 0,
   price_per_gb   INTEGER NOT NULL DEFAULT 3000,
   price_per_day  INTEGER NOT NULL DEFAULT 0,
   base_price     INTEGER NOT NULL DEFAULT 0,
@@ -68,6 +70,8 @@ CREATE TABLE IF NOT EXISTS vpn_test_links (
 -- Orders additions (note: SQLite ALTER TABLE forbids non-constant CURRENT_TIMESTAMP default)
 ALTER TABLE orders ADD COLUMN vpn_server_id INTEGER;
 ALTER TABLE orders ADD COLUMN vpn_gb INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN vpn_months INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN vpn_users INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE orders ADD COLUMN duration_days INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'manual';
 ALTER TABLE orders ADD COLUMN nonce TEXT;

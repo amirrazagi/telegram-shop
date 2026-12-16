@@ -291,8 +291,8 @@ export async function handleCallback(env, cb) {
       return await handleAdminCallback(env, settings, cb, lang, data, answerCb);
     }
 
-    // VPN section & instant per-server test link claims (custom toasts inside handler)
-    if (data === "menu:vpn" || data.startsWith("vpn:") || data.startsWith("vpnb:")) {
+    // VPN purchase flows (legacy test callbacks are redirected to the VPN section)
+    if (data === "menu:vpn" || data.startsWith("vpn:") || data.startsWith("vpnb:") || data.startsWith("vpnub:")) {
       return await handleVpnUserCallback(env, settings, cb, userRow, lang, data, answerCb);
     }
 

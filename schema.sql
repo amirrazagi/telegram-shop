@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS vpn_servers (
   flag           TEXT DEFAULT '🌐',
   description_fa TEXT DEFAULT '',
   description_en TEXT DEFAULT '',
+  server_type    TEXT NOT NULL DEFAULT 'volume', -- volume | unlimited (economy) | tunnel (fixed single-user tariffs)
+  price_per_user_month INTEGER NOT NULL DEFAULT 0, -- unlimited plan price per user per month
   price_per_gb   INTEGER NOT NULL DEFAULT 3000,
   price_per_day  INTEGER NOT NULL DEFAULT 0,
   base_price     INTEGER NOT NULL DEFAULT 0,
@@ -91,7 +93,9 @@ CREATE TABLE IF NOT EXISTS orders (
   user_id           INTEGER NOT NULL,           -- Telegram user ID
   product_id        INTEGER NOT NULL,
   vpn_server_id     INTEGER,                    -- nullable: set for VPN orders
-  vpn_gb            INTEGER NOT NULL DEFAULT 0, -- 1..1000 for VPN orders
+  vpn_gb            INTEGER NOT NULL DEFAULT 0, -- 1..1000 for volume VPN orders
+  vpn_months        INTEGER NOT NULL DEFAULT 0, -- 1..3 months for unlimited VPN orders
+  vpn_users         INTEGER NOT NULL DEFAULT 0, -- 1..3 users for unlimited VPN orders
   quantity          INTEGER NOT NULL DEFAULT 1,
   duration_days     INTEGER NOT NULL DEFAULT 0, -- snapshot of product duration (0 = none, 1..30)
   total_price       INTEGER NOT NULL DEFAULT 0,

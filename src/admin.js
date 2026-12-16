@@ -21,6 +21,8 @@ import {
   countTopupRequests,
   countUsers,
   countWalletTransactions,
+  clearTopupReceipt,
+  deleteUserAndData,
   createCategory,
   createProduct,
   deleteCategorySafe,
@@ -524,7 +526,9 @@ async function showAdminOrders(env, settings, chatId, lang, filterCode = "a", pa
   const iconMap = { pending: "⏳", paid: "✅", cancelled: "❌" };
   for (const o of orders) {
     const ic = o.status === "paid" && (o.delivery_count || 0) > 0 ? "📬" : iconMap[o.status] || "⏳";
-    const unitTag = (o.vpn_gb || 0) > 0 ? ` ${o.vpn_gb}G` : ` ×${o.quantity || 1}`;
+    const unitTag = (o.vpn_months || 0) > 0
+      ? ` ${t(lang, "vpn_order_short_unlimited", { months: o.vpn_months, users: o.vpn_users })}`
+      : (o.vpn_gb || 0) > 0 ? ` ${o.vpn_gb}G/${o.duration_days}d` : ` ×${o.quantity || 1}`;
     rows.push([
       {
         text: `${ic} #${o.id} ${truncate(productName(o, lang), 18)}${unitTag} — ${fmtPrice(o.total_price)}`,
@@ -570,9 +574,10 @@ async function showAdminOrderDetail(env, settings, chatId, lang, orderId, source
     user_id: o.user_id,
     product: esc(productName(o, lang)),
     qty: o.quantity || 1,
-    duration_line:
-      ((o.vpn_gb || 0) > 0 ? `\n${t(lang, "vpn_order_gb_line", { gb: o.vpn_gb })}` : "") +
-      ((o.duration_days || 0) > 0 ? `\n${t(lang, "product_duration_line", { days: o.duration_days })}` : ""),
+    duration_line: (o.vpn_months || 0) > 0
+      ? `\n${t(lang, "vpn_month_users_line", { months: t(lang, "vpn_month_unit", { months: o.vpn_months }), users: o.vpn_users })}`
+      : ((o.vpn_gb || 0) > 0 ? `\n${t(lang, "vpn_order_gb_line", { gb: o.vpn_gb })}` : "") +
+        ((o.duration_days || 0) > 0 ? `\n${t(lang, "product_duration_line", { days: o.duration_days })}` : ""),
     price: fmtPrice(o.total_price),
     currency: cur,
     method: payMethodLabel(lang, o.payment_method),
@@ -710,6 +715,9 @@ async function showAdminTopupDetail(env, settings, chatId, lang, topupId, source
     : "";
   const fullText = archiveBanner + text;
   const rows = [];
+  if (req.receipt_file_id || req.receipt_text) {
+    rows.push([{ text: t(lang, "btn_delete_receipt"), callback_data: `adm:trdel:${req.id}` }]);
+  }
   if (isArchived) {
     if (req.status === "approved") {
       rows.push([{ text: t(lang, "btn_send_user_file"), callback_data: `adm:usend:${req.user_id}:t:${req.id}` }]);
@@ -908,7 +916,9 @@ async function showArchivedOrders(env, settings, chatId, lang, batchId = 0, page
   const iconMap = { pending: "⏳", paid: "✅", cancelled: "❌" };
   for (const o of orders) {
     const ic = o.status === "paid" && (o.delivery_count || 0) > 0 ? "📬" : iconMap[o.status] || "⏳";
-    const unitTag = (o.vpn_gb || 0) > 0 ? ` ${o.vpn_gb}G` : ` ×${o.quantity || 1}`;
+    const unitTag = (o.vpn_months || 0) > 0
+      ? ` ${t(lang, "vpn_order_short_unlimited", { months: o.vpn_months, users: o.vpn_users })}`
+      : (o.vpn_gb || 0) > 0 ? ` ${o.vpn_gb}G/${o.duration_days}d` : ` ×${o.quantity || 1}`;
     rows.push([
       {
         text: `${ic} #${o.id} ${truncate(productName(o, lang), 18)}${unitTag} — ${fmtPrice(o.total_price)}`,
@@ -947,9 +957,10 @@ async function showArchivedOrderDetail(env, settings, chatId, lang, orderId, bat
       user_id: o.user_id,
       product: esc(productName(o, lang)),
       qty: o.quantity || 1,
-      duration_line:
-        ((o.vpn_gb || 0) > 0 ? `\n${t(lang, "vpn_order_gb_line", { gb: o.vpn_gb })}` : "") +
-        ((o.duration_days || 0) > 0 ? `\n${t(lang, "product_duration_line", { days: o.duration_days })}` : ""),
+      duration_line: (o.vpn_months || 0) > 0
+        ? `\n${t(lang, "vpn_month_users_line", { months: t(lang, "vpn_month_unit", { months: o.vpn_months }), users: o.vpn_users })}`
+        : ((o.vpn_gb || 0) > 0 ? `\n${t(lang, "vpn_order_gb_line", { gb: o.vpn_gb })}` : "") +
+          ((o.duration_days || 0) > 0 ? `\n${t(lang, "product_duration_line", { days: o.duration_days })}` : ""),
       price: fmtPrice(o.total_price),
       currency: cur,
       method: payMethodLabel(lang, o.payment_method),
@@ -1133,6 +1144,9 @@ async function showAdminUserDetail(env, settings, chatId, lang, targetId, source
     [{ text: t(lang, "btn_send_user_file"), callback_data: `adm:usend:${u.id}:u:0` }],
     [{ text: t(lang, "btn_user_tx"), callback_data: `adm:utx:${u.id}:0` }],
   ];
+  if (!isAdmin(u.id, env)) {
+    rows.push([{ text: t(lang, "btn_delete_user"), callback_data: `adm:udel:${u.id}` }]);
+  }
   if (!isAdmin(u.id, env)) {
     rows.push([
       {
@@ -1813,6 +1827,27 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
     return showAdminTopupDetail(env, settings, chatId, lang, id, sourceMsg);
   }
 
+  if (data.startsWith("adm:trdel:")) {
+    await answerCb();
+    const id = parsePositiveId(data.slice("adm:trdel:".length));
+    const req = id ? await getTopupRequest(env, id) : null;
+    if (!req || (!req.receipt_file_id && !req.receipt_text)) {
+      return showAdminTopupDetail(env, settings, chatId, lang, id || 0, sourceMsg);
+    }
+    return renderView(env, chatId, sourceMsg,
+      t(lang, "delete_receipt_confirm", { id }),
+      kb([
+        [{ text: t(lang, "yes_delete_receipt"), callback_data: `adm:trdelc:${id}` }],
+        [{ text: t(lang, "cancel"), callback_data: `adm:t:${id}` }],
+      ]));
+  }
+  if (data.startsWith("adm:trdelc:")) {
+    const id = parsePositiveId(data.slice("adm:trdelc:".length));
+    const done = id ? await clearTopupReceipt(env, id) : false;
+    await answerCb(t(lang, done ? "receipt_deleted" : "unknown_action"), !done);
+    return showAdminTopupDetail(env, settings, chatId, lang, id || 0, sourceMsg);
+  }
+
   if (data.startsWith("adm:tapp:") || data.startsWith("adm:tappd:") || data.startsWith("adm:trej:")) {
     const openDeliver = data.startsWith("adm:tappd:");
     const approve = openDeliver || data.startsWith("adm:tapp:");
@@ -2050,6 +2085,30 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
     const uid = parsePositiveId(data.slice("adm:u:".length));
     if (!uid) return showAdminUsers(env, settings, chatId, lang, 0, sourceMsg);
     return showAdminUserDetail(env, settings, chatId, lang, uid, sourceMsg);
+  }
+
+  if (data.startsWith("adm:udel:")) {
+    await answerCb();
+    const uid = parsePositiveId(data.slice("adm:udel:".length));
+    const target = uid ? await getUser(env, uid) : null;
+    if (!target || isAdmin(uid, env)) return showAdminUsers(env, settings, chatId, lang, 0, sourceMsg);
+    return renderView(env, chatId, sourceMsg,
+      t(lang, "delete_user_confirm", { id: uid, name: esc(target.first_name || target.username || String(uid)) }),
+      kb([
+        [{ text: t(lang, "yes_delete_user"), callback_data: `adm:udelc:${uid}` }],
+        [{ text: t(lang, "cancel"), callback_data: `adm:u:${uid}` }],
+      ]));
+  }
+
+  if (data.startsWith("adm:udelc:")) {
+    const uid = parsePositiveId(data.slice("adm:udelc:".length));
+    if (!uid || isAdmin(uid, env)) {
+      await answerCb(t(lang, "unknown_action"), true);
+      return showAdminUsers(env, settings, chatId, lang, 0, sourceMsg);
+    }
+    const result = await deleteUserAndData(env, uid);
+    await answerCb(t(lang, result.ok ? "user_deleted" : "search_user_empty"), !result.ok);
+    return showAdminUsers(env, settings, chatId, lang, 0, sourceMsg);
   }
 
   if (data.startsWith("adm:uadd:") || data.startsWith("adm:usub:")) {

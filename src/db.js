@@ -3,6 +3,7 @@
 import { normalizeLang } from "./i18n.js";
 import { buildDefaultSettings } from "./settings-schema.js";
 import { iranDateKey, normalizeUsername, parseStrictInt } from "./utils.js";
+import { isUnlimitedVpnServer, vpnUnlimitedPlanPrice } from "./vpn-pricing.js";
 
 // ---------------- Automatic Idempotent Schema Migration ----------------
 
@@ -50,6 +51,8 @@ const PRODUCT_V2_COLUMNS = [
 const ORDER_V2_COLUMNS = [
   ["vpn_server_id", "INTEGER"],
   ["vpn_gb", "INTEGER NOT NULL DEFAULT 0"],
+  ["vpn_months", "INTEGER NOT NULL DEFAULT 0"],
+  ["vpn_users", "INTEGER NOT NULL DEFAULT 0"],
   ["duration_days", "INTEGER NOT NULL DEFAULT 0"],
   ["payment_method", "TEXT NOT NULL DEFAULT 'manual'"],
   ["nonce", "TEXT"],
@@ -67,6 +70,11 @@ const TOPUP_V2_COLUMNS = [
   ["is_archived", "INTEGER NOT NULL DEFAULT 0"],
   ["archive_batch_id", "INTEGER"],
   ["archived_at", "TEXT"],
+];
+
+const VPN_SERVER_V3_COLUMNS = [
+  ["server_type", "TEXT NOT NULL DEFAULT 'volume'"],
+  ["price_per_user_month", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
 const VPN_TEST_V2_COLUMNS = [
@@ -87,13 +95,14 @@ export async function ensureSchema(env) {
   if (migratingDbs.has(db)) return migratingDbs.get(db);
 
   const task = (async () => {
-    const [tablesRes, userColsRes, prodColsRes, orderColsRes, topupColsRes, vpnTestColsRes] = await Promise.all([
+    const [tablesRes, userColsRes, prodColsRes, orderColsRes, topupColsRes, vpnTestColsRes, vpnServerColsRes] = await Promise.all([
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all(),
       db.prepare("PRAGMA table_info(users)").all().catch(() => ({ results: [] })),
       db.prepare("PRAGMA table_info(products)").all().catch(() => ({ results: [] })),
       db.prepare("PRAGMA table_info(orders)").all().catch(() => ({ results: [] })),
       db.prepare("PRAGMA table_info(topup_requests)").all().catch(() => ({ results: [] })),
       db.prepare("PRAGMA table_info(vpn_test_links)").all().catch(() => ({ results: [] })),
+      db.prepare("PRAGMA table_info(vpn_servers)").all().catch(() => ({ results: [] })),
     ]);
 
     const tables = new Set((tablesRes?.results || []).map((r) => r.name));
@@ -102,6 +111,7 @@ export async function ensureSchema(env) {
     const orderCols = new Set((orderColsRes?.results || []).map((r) => r.name));
     const topupCols = new Set((topupColsRes?.results || []).map((r) => r.name));
     const vpnTestCols = new Set((vpnTestColsRes?.results || []).map((r) => r.name));
+    const vpnServerCols = new Set((vpnServerColsRes?.results || []).map((r) => r.name));
 
     const ready =
       REQUIRED_TABLES.every((name) => tables.has(name)) &&
@@ -109,7 +119,8 @@ export async function ensureSchema(env) {
       PRODUCT_V2_COLUMNS.every(([col]) => prodCols.has(col)) &&
       ORDER_V2_COLUMNS.every(([col]) => orderCols.has(col)) &&
       TOPUP_V2_COLUMNS.every(([col]) => topupCols.has(col)) &&
-      VPN_TEST_V2_COLUMNS.every(([col]) => vpnTestCols.has(col));
+      VPN_TEST_V2_COLUMNS.every(([col]) => vpnTestCols.has(col)) &&
+      VPN_SERVER_V3_COLUMNS.every(([col]) => vpnServerCols.has(col));
 
     if (ready) {
       migratedDbs.add(db);
@@ -188,6 +199,8 @@ export async function ensureSchema(env) {
         flag           TEXT DEFAULT '🌐',
         description_fa TEXT DEFAULT '',
         description_en TEXT DEFAULT '',
+        server_type    TEXT NOT NULL DEFAULT 'volume',
+        price_per_user_month INTEGER NOT NULL DEFAULT 0,
         price_per_gb   INTEGER NOT NULL DEFAULT 3000,
         price_per_day  INTEGER NOT NULL DEFAULT 0,
         base_price     INTEGER NOT NULL DEFAULT 0,
@@ -222,6 +235,8 @@ export async function ensureSchema(env) {
         product_id        INTEGER NOT NULL,
         vpn_server_id     INTEGER,
         vpn_gb            INTEGER NOT NULL DEFAULT 0,
+        vpn_months        INTEGER NOT NULL DEFAULT 0,
+        vpn_users         INTEGER NOT NULL DEFAULT 0,
         quantity          INTEGER NOT NULL DEFAULT 1,
         duration_days     INTEGER NOT NULL DEFAULT 0,
         total_price       INTEGER NOT NULL DEFAULT 0,
@@ -359,6 +374,12 @@ export async function ensureSchema(env) {
         if (!topupCols.has(col)) {
           await runSafe(`ALTER TABLE topup_requests ADD COLUMN ${col} ${def}`);
         }
+      }
+    }
+
+    if (tables.has("vpn_servers")) {
+      for (const [col, def] of VPN_SERVER_V3_COLUMNS) {
+        if (!vpnServerCols.has(col)) await runSafe(`ALTER TABLE vpn_servers ADD COLUMN ${col} ${def}`);
       }
     }
 
@@ -592,6 +613,44 @@ export async function markUserBlocked(env, userId) {
       .bind(userId)
       .run();
   } catch {}
+}
+
+export async function deleteUserAndData(env, userId) {
+  if (!env.DB || !userId) return { ok: false, reason: "no_db" };
+  const user = await getUser(env, userId);
+  if (!user) return { ok: false, reason: "not_found" };
+  // Remove dependent/private records first (foreign keys are enabled in D1), while
+  // keeping other users and their referral trees intact.
+  const statements = [
+    env.DB.prepare("UPDATE users SET referred_by = NULL WHERE referred_by = ?").bind(userId),
+    env.DB.prepare("DELETE FROM orders WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM topup_requests WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM wallet_transactions WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM referrals WHERE referrer_id = ? OR referred_id = ?").bind(userId, userId),
+    env.DB.prepare("UPDATE vpn_test_links SET used_by = NULL WHERE used_by = ?").bind(userId),
+    env.DB.prepare("DELETE FROM user_state WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId),
+  ];
+  await env.DB.batch(statements);
+  return { ok: true };
+}
+
+export async function clearTopupReceipt(env, topupId) {
+  if (!env.DB || !topupId) return false;
+  const row = await env.DB.prepare(
+    "SELECT receipt_file_id, receipt_text, archive_batch_id, is_archived FROM topup_requests WHERE id = ?"
+  ).bind(topupId).first();
+  if (!row || (!row.receipt_file_id && !row.receipt_text)) return false;
+  const statements = [env.DB.prepare(
+    "UPDATE topup_requests SET receipt_file_id = '', receipt_text = '' WHERE id = ?"
+  ).bind(topupId)];
+  if (row.receipt_file_id && Number(row.is_archived) === 1 && row.archive_batch_id) {
+    statements.push(env.DB.prepare(
+      "UPDATE archive_batches SET receipt_photos_count = MAX(0, receipt_photos_count - 1) WHERE id = ?"
+    ).bind(row.archive_batch_id));
+  }
+  const results = await env.DB.batch(statements);
+  return Boolean(results?.[0]?.meta?.changes);
 }
 
 export async function toggleUserBan(env, userId) {
@@ -2024,7 +2083,7 @@ export async function countArchivedTopups(env, { batchId = 0, photosOnly = false
   return row?.c || 0;
 }
 
-// ---------------- VPN Servers, Global Test Link Pool & Orders ----------------
+// ---------------- VPN Servers, Legacy Test-Link Storage & Orders ----------------
 
 const EDITABLE_VPN_FIELDS = new Set([
   "name_fa",
@@ -2034,6 +2093,7 @@ const EDITABLE_VPN_FIELDS = new Set([
   "description_en",
   "price_per_gb",
   "price_per_day",
+  "price_per_user_month",
   "base_price",
   "min_gb",
   "max_gb",
@@ -2161,8 +2221,8 @@ export async function createVpnServer(env, data) {
   const order = data.sort_order ?? (maxRow?.m || 0) + 1;
   const { meta } = await env.DB.prepare(
     `INSERT INTO vpn_servers
-       (name_fa, name_en, flag, description_fa, description_en, price_per_gb, price_per_day, base_price, min_gb, max_gb, min_days, max_days, sort_order, is_active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+       (name_fa, name_en, flag, description_fa, description_en, server_type, price_per_user_month, price_per_gb, price_per_day, base_price, min_gb, max_gb, min_days, max_days, sort_order, is_active)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
   )
     .bind(
       String(data.name_fa || "").trim() || `سرور ${order}`,
@@ -2170,6 +2230,8 @@ export async function createVpnServer(env, data) {
       String(data.flag || "🌐").trim() || "🌐",
       String(data.description_fa || ""),
       String(data.description_en || ""),
+      ["unlimited", "tunnel"].includes(data.server_type) ? data.server_type : "volume",
+      Math.max(0, Number(data.price_per_user_month) || 0),
       Math.max(0, Number(data.price_per_gb) || 0),
       Math.max(0, Number(data.price_per_day) || 0),
       Math.max(0, Number(data.base_price) || 0),
@@ -2205,13 +2267,8 @@ export async function toggleVpnServerActive(env, serverId) {
 
 export async function deleteVpnServerSafe(env, serverId) {
   if (!env.DB || !serverId) return { ok: false, reason: "no_db" };
-  const ref = await env.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE vpn_server_id = ?")
-    .bind(serverId)
-    .first();
-  if ((ref?.c || 0) > 0) {
-    return { ok: false, reason: "has_orders", count: ref.c };
-  }
-  // Preserve any unused dedicated links by returning them to the shared test pool
+  // This is a hard delete even when historical orders reference the server. Their
+  // financial/order rows remain intact; only the live server configuration is removed.
   await env.DB.prepare("UPDATE vpn_test_links SET server_id = NULL WHERE server_id = ? AND is_used = 0")
     .bind(serverId)
     .run();
@@ -2471,7 +2528,10 @@ async function getOrCreateVpnPlaceholderProductId(env) {
  * Places a paid VPN order (1..1000 GB, 1..30 days) into `orders` so wallet checkout,
  * manual approval, manual file/link delivery, referral commission, refunds & archive all work seamlessly.
  */
-export async function placeVpnOrder(env, { userId, serverId, gb, days, paymentMethod = "manual", nonce = null }) {
+export async function placeVpnOrder(env, {
+  userId, serverId, gb = 0, days = 0, months = 0, users = 0,
+  paymentMethod = "manual", nonce = null,
+}) {
   if (!env.DB) return { ok: false, reason: "no_db" };
   const method = paymentMethod === "wallet" ? "wallet" : "manual";
 
@@ -2490,17 +2550,25 @@ export async function placeVpnOrder(env, { userId, serverId, gb, days, paymentMe
   const minDays = Math.max(VPN_MIN_DAYS, Number(server.min_days) || VPN_MIN_DAYS);
   const maxDays = Math.min(VPN_MAX_DAYS, Math.max(minDays, Number(server.max_days) || VPN_MAX_DAYS));
 
-  if (!Number.isInteger(gb) || gb < minGb || gb > maxGb) {
-    return { ok: false, reason: "invalid_gb", minGb, maxGb };
+  const unlimited = isUnlimitedVpnServer(server);
+  let totalPrice;
+  if (unlimited) {
+    if (!Number.isInteger(months) || months < 1 || months > 3) return { ok: false, reason: "invalid_months" };
+    if (server.server_type === "tunnel" ? users !== 1 : (!Number.isInteger(users) || users < 1 || users > 3)) {
+      return { ok: false, reason: "invalid_users" };
+    }
+    if (gb !== 0 || days !== 0) return { ok: false, reason: "invalid_plan" };
+    totalPrice = vpnUnlimitedPlanPrice(server, months, users);
+  } else {
+    if (!Number.isInteger(gb) || gb < minGb || gb > maxGb) {
+      return { ok: false, reason: "invalid_gb", minGb, maxGb };
+    }
+    if (!Number.isInteger(days) || days < minDays || days > maxDays) {
+      return { ok: false, reason: "invalid_days", minDays, maxDays };
+    }
+    totalPrice = calcVpnPrice(server, gb, days);
   }
-  if (!Number.isInteger(days) || days < minDays || days > maxDays) {
-    return { ok: false, reason: "invalid_days", minDays, maxDays };
-  }
-
-  const totalPrice = calcVpnPrice(server, gb, days);
-  if (totalPrice === null) {
-    return { ok: false, reason: "invalid_total" };
-  }
+  if (!Number.isSafeInteger(totalPrice) || totalPrice < 0) return { ok: false, reason: "invalid_total" };
 
   if (method === "wallet") {
     const u = await getUser(env, userId);
@@ -2537,10 +2605,10 @@ export async function placeVpnOrder(env, { userId, serverId, gb, days, paymentMe
   let orderId;
   try {
     const ins = await env.DB.prepare(
-      `INSERT INTO orders (user_id, product_id, vpn_server_id, vpn_gb, quantity, duration_days, total_price, payment_method, status, nonce, updated_at)
-       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
+      `INSERT INTO orders (user_id, product_id, vpn_server_id, vpn_gb, vpn_months, vpn_users, quantity, duration_days, total_price, payment_method, status, nonce, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
     )
-      .bind(userId, placeholderPid, server.id, gb, days, totalPrice, method, status, nonce)
+      .bind(userId, placeholderPid, server.id, gb, unlimited ? months : 0, unlimited ? users : 0, days, totalPrice, method, status, nonce)
       .run();
     orderId = ins?.meta?.last_row_id;
   } catch (e) {
@@ -2563,11 +2631,13 @@ export async function placeVpnOrder(env, { userId, serverId, gb, days, paymentMe
       `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, ref_id, note)
        VALUES (?, 'order_payment', ?, ?, ?, ?)`
     )
-      .bind(userId, -totalPrice, balanceAfter, orderId, `VPN #${orderId} (${gb}GB / ${days}d)`)
+      .bind(userId, -totalPrice, balanceAfter, orderId,
+        unlimited ? `VPN #${orderId} (${months}mo / ${users} users)` : `VPN #${orderId} (${gb}GB / ${days}d)`)
       .run();
   }
 
-  return { ok: true, orderId, server, gb, days, totalPrice, paymentMethod: method, status, balanceAfter };
+  return { ok: true, orderId, server, gb, days, months: unlimited ? months : 0, users: unlimited ? users : 0,
+    totalPrice, paymentMethod: method, status, balanceAfter };
 }
 
 // ---------------- Multi-step state ----------------

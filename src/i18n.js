@@ -157,7 +157,7 @@ export const texts = {
 
     // Info pages & commands
     about_text: "ℹ️ <b>درباره ما</b>\n\n{shop}\n\nاینجا توضیحات فروشگاه شما نمایش داده می‌شود. ادمین می‌تواند این متن را از <b>پنل ادمین ← تنظیمات</b> تغییر دهد.\n\n📞 پشتیبانی: {support}",
-    help_text: "❓ <b>راهنما</b>\n\n• /start — شروع و نمایش منوی اصلی\n• /vpn — خرید VPN و دریافت تست\n• /profile — پروفایل و لینک دعوت\n• /wallet — کیف پول و شارژ\n• /lang — تغییر زبان\n• /id — نمایش آیدی عددی شما\n• /cancel — لغو عملیات جاری\n• /help — همین راهنما\n\nبرای خرید از منوی اصلی وارد «🔐 خرید VPN» شوید یا روی «🧪 دریافت سرور تست» بزنید.",
+    help_text: "❓ <b>راهنما</b>\n\n• /start — شروع و نمایش منوی اصلی\n• /vpn — خرید سرویس VPN\n• /profile — پروفایل و لینک دعوت\n• /wallet — کیف پول و شارژ\n• /lang — تغییر زبان\n• /id — نمایش آیدی عددی شما\n• /cancel — لغو عملیات جاری\n• /help — همین راهنما\n\nبرای خرید، از منوی اصلی وارد «🔐 خرید VPN» شوید و سرور حجمی یا نامحدود را انتخاب کنید.",
     support_text: "💬 <b>پشتیبانی</b>\n\nبرای ارتباط با پشتیبانی روی دکمه زیر بزنید یا پیام دهید:\n{support}",
     contact_admin: "💬 پیام به پشتیبانی",
     lang_changed: "✅ زبان شما فارسی شد.",
@@ -535,11 +535,28 @@ export const texts = {
     vpn_shop_shortcut_btn: "🔐 خرید VPN ({count} سرور)",
     admin_vpn_btn: "🔐 سرورهای VPN",
     vpn_add_server_short_btn: "➕ افزودن سرور",
-    admin_vpn_test_btn: "🧪 حافظه سرور تست",
+    vpn_add_volume_server_btn: "➕ افزودن سرور حجمی",
+    vpn_add_unlimited_server_btn: "➕ افزودن نامحدود اقتصادی",
+    vpn_add_tunnel_server_btn: "➕ افزودن نامحدود ویژه تانل",
+    vpn_delete_server_btn: "🗑 حذف سرور VPN",
+    vpn_type_volume: "📊 حجمی",
+    vpn_type_unlimited: "♾ نامحدود اقتصادی",
+    vpn_type_tunnel: "🚇 نامحدود ویژه تانل",
+    duration_days_short: "روز",
+    btn_delete_user: "🗑 حذف کامل کاربر",
+    delete_user_confirm: "⚠️ آیا از حذف کامل کاربر <b>{name}</b> با شناسهٔ <code>{id}</code> مطمئن هستید؟\n\nسفارش‌ها، رسیدها، تراکنش‌ها و اطلاعات زیرمجموعهٔ مربوط به این کاربر نیز حذف می‌شوند. این کار برگشت‌پذیر نیست.",
+    yes_delete_user: "🗑 بله، کاربر و اطلاعاتش حذف شود",
+    user_deleted: "🗑 کاربر و اطلاعات مرتبط حذف شدند.",
+    btn_delete_receipt: "🗑 حذف رسید پرداخت",
+    delete_receipt_confirm: "⚠️ رسید (عکس و متن) شارژ شمارهٔ <b>#{id}</b> حذف شود؟ اطلاعات درخواست و وضعیت شارژ باقی می‌ماند.",
+    yes_delete_receipt: "🗑 بله، رسید حذف شود",
+    receipt_deleted: "🗑 رسید حذف شد؛ اطلاعات درخواست شارژ باقی ماند.",
+    vpn_test_removed_notice: "🧪 بخش سرور تست حذف شده است.",
+    vpn_test_removed: "⚠️ بخش دریافت سرور تست حذف شده است.",
     vpn_disabled: "⚠️ بخش VPN در حال حاضر غیرفعال است.",
     vpn_home_title:
       "🔐 <b>خرید سرویس VPN</b>\n" +
-      "سرور مورد نظر خود را برای <b>خرید پلن دلخواه (۱ تا ۱۰۰۰ گیگ • ۱ تا ۳۰ روز)</b> انتخاب کنید:",
+      "سرور حجمی، نامحدود اقتصادی یا نامحدود ویژه تانل را انتخاب کنید:",
     vpn_no_servers: "📭 هنوز سرور فعالی ثبت نشده است.",
     vpn_server_not_found: "❌ سرور مورد نظر پیدا نشد یا غیرفعال است.",
     vpn_tests_hub_title:
@@ -556,10 +573,33 @@ export const texts = {
     vpn_test_server_line: "🔐 سرور: <b>{server}</b>",
     vpn_price_gb_line: "💎 قیمت هر گیگ: <b>{price} {currency}</b>",
     vpn_price_day_line: "📅 هزینه هر روز: <b>{price} {currency}</b>",
+    vpn_price_user_month_line: "💰 قیمت هر کاربر برای هر ماه: <b>{price} {currency}</b>",
+    vpn_tunnel_tariffs: "💰 پلن‌های تک‌کاربره ویژه تانل: ۱ ماه {one}، ۲ ماه {two}، ۳ ماه {three} {currency}",
+    vpn_tunnel_price_range: "پلن تک‌کاربره {one} تا {three} {currency}",
+    vpn_pick_tunnel_months_title: "🚇 <b>نامحدود ویژه تانل</b>\n\n🔐 سرور: <b>{server}</b>\n👤 همه پلن‌ها تک‌کاربره هستند. مدت را انتخاب کنید:\n۱ ماه: <b>{one} {currency}</b>\n۲ ماه: <b>{two} {currency}</b>\n۳ ماه: <b>{three} {currency}</b>",
+    vpn_tunnel_plan_total: "💰 قیمت پلن تک‌کاربره {months} ماهه: <b>{price} {currency}</b>",
+    vpn_month_unit: "{months} ماه",
+    vpn_users_unit: "{users} کاربر",
+    vpn_user_month_unit: "کاربر/ماه",
+    vpn_month_users_line: "📆 مدت: <b>{months}</b> • 👥 تعداد: <b>{users} کاربر</b>",
+    vpn_month_badge: " • 📆 {months}ماه",
+    vpn_users_badge: " • 👥 {users}کاربر",
+    vpn_order_short_unlimited: "{months} ماه / {users} کاربر",
+    vpn_pick_months_title: "♾ <b>انتخاب مدت اشتراک نامحدود</b>\n\n🔐 سرور: <b>{server}</b>\n💰 قیمت هر کاربر برای هر ماه: <b>{price} {currency}</b>\nیکی از پلن‌های ۱، ۲ یا ۳ ماهه را انتخاب کنید:",
+    vpn_pick_users_title: "👥 <b>تعداد کاربران</b>\n\nمدت انتخاب‌شده: <b>{months}</b>\nتعداد کاربران را ۱، ۲ یا ۳ انتخاب کنید:",
+    vpn_unlimited_offer_info: "پلن‌های نامحدود: ۱، ۲ یا ۳ ماه • برای ۱، ۲ یا ۳ کاربر",
+    vpn_use_monthly_flow: "برای پلن نامحدود، مدت ماهانه و تعداد کاربر را دوباره انتخاب کنید:",
+
+    vpn_change_months_btn: "📆 تغییر ماه",
+    vpn_change_users_btn: "👥 تغییر تعداد کاربر",
+    vpn_edit_price_user_month: "💰 قیمت هر کاربر/ماه",
+    vpn_add_volume_step_day_price: "قیمت هر روز را به {currency} وارد کنید (برای محاسبهٔ حجم به‌علاوهٔ مدت):",
     vpn_base_price_line: "🏷 هزینه پایه سرور: <b>{price} {currency}</b>",
     vpn_range_gb_line: "📊 بازه حجم مجاز: <b>{min} تا {max} گیگابایت</b>",
     vpn_range_days_line: "⏱ بازه مدت مجاز: <b>{min} تا {max} روز</b>",
-    vpn_buy_btn: "🛒 خرید پلن دلخواه (حجم و مدت)",
+    vpn_buy_btn: "🛒 خرید سرویس",
+    vpn_pick_unlimited_days_title: "♾ <b>خرید سرور نامحدود</b>\n\n🔐 سرور: <b>{server}</b>\n💰 هزینه روزانه: <b>{price} {currency}</b>\nمدت را بین <b>{min} تا {max} روز</b> انتخاب کنید:",
+    vpn_custom_days_unlimited_prompt: "✏️ <b>مدت سرویس نامحدود</b>\n\nتعداد روز را بین <b>{min}</b> تا <b>{max}</b> بفرستید.",
     vpn_gb_unit: "{gb} گیگ",
     vpn_custom_gb_btn: "✏️ وارد کردن حجم دلخواه ({min} تا {max} گیگ)",
     vpn_custom_days_btn: "✏️ وارد کردن مدت دلخواه ({min} تا {max} روز)",
@@ -585,7 +625,7 @@ export const texts = {
     vpn_invalid_days: "⚠️ مدت زمان نامعتبر است. لطفاً یک عدد صحیح بین {min} تا {max} روز وارد کنید.",
     vpn_order_gb_line: "📊 حجم: <b>{gb} گیگابایت</b>",
     vpn_order_gb_badge: " • 📊 {gb}G",
-    vpn_paid_manual_note: "📌 <i>سفارش‌های خرید VPN پس از تأیید پرداخت، توسط ادمین برای شما ارسال می‌شوند. (فقط سرور تست آنی تحویل داده می‌شود)</i>",
+    vpn_paid_manual_note: "📌 <i>سفارش VPN پس از تأیید پرداخت، توسط ادمین برای شما ارسال می‌شود.</i>",
     vpn_change_gb_btn: "📊 تغییر حجم",
     vpn_change_days_btn: "⏱ تغییر مدت",
     vpn_test_already_today: "⏰ شما امروز قبلاً تست این سرور را دریافت کرده‌اید! فردا (پس از ساعت ۰۰:۰۰) دوباره می‌توانید دریافت کنید یا سرور دیگری را انتخاب کنید.",
@@ -611,21 +651,19 @@ export const texts = {
     admin_vpn_title:
       "🔐 <b>مدیریت سرورهای VPN</b>\n\n" +
       "🖥 سرورها: <b>{active}</b> فعال / <b>{total}</b> کل\n" +
-      "<i>(هر سرور فعال خودکار در «خرید VPN» و «دریافت سرور تست» نمایش داده می‌شود)</i>\n" +
-      "🧪 کل لینک تست آماده: <b>{avail}</b> | تحویل‌شده: <b>{used}</b> (امروز: <b>{today}</b>)",
+      "سرورهای حجمی، نامحدود اقتصادی و نامحدود ویژه تانل را جداگانه مدیریت کنید.",
     vpn_add_server_btn: "➕ افزودن سرور VPN جدید",
     admin_vpn_server_detail:
       "🔐 <b>سرور VPN #{id}</b> ({status})\n" +
-      "<i>🔄 همگام‌سازی خودکار با بخش «دریافت سرور تست»</i>\n\n" +
       "🏳️ پرچم/آیکون: {flag}\n" +
       "🇮🇷 نام فارسی: <b>{name_fa}</b>\n" +
       "🇬🇧 نام انگلیسی: <b>{name_en}</b>\n" +
       "💎 قیمت هر گیگ: <b>{price_gb} {currency}</b>\n" +
-      "📅 هزینه هر روز: <b>{price_day} {currency}</b>\n" +
+      "📅 هزینه هر روز (حجمی): <b>{price_day} {currency}</b>\n" +
+      "💰 نرخ نامحدود اقتصادی / تعرفه ویژه تانل: <b>{price_user_month}</b>\n" +
       "🏷 هزینه پایه: <b>{base_price} {currency}</b>\n" +
       "📊 بازه حجم: <b>{min_gb} تا {max_gb} گیگ</b>\n" +
       "⏱ بازه مدت: <b>{min_days} تا {max_days} روز</b>\n" +
-      "🧪 لینک تست آماده: <b>{ded_avail}</b> اختصاصی + <b>{shared_avail}</b> عمومی\n" +
       "↕️ ترتیب نمایش: <b>{sort_order}</b>\n\n" +
       "📝 توضیحات:\n<i>{desc}</i>",
     vpn_manage_pool_btn: "💾 حافظه سرور تست ({count} آماده)",
@@ -650,13 +688,18 @@ export const texts = {
     vpn_edit_gb_prompt: "📊 مقدار جدید برای <b>{label}</b> را وارد کنید (عدد صحیح بین ۱ تا ۱۰۰۰ گیگ):",
     vpn_edit_days_prompt: "⏱ مقدار جدید برای <b>{label}</b> را وارد کنید (عدد صحیح بین ۱ تا ۳۰ روز):",
     vpn_add_step_fa: "➕ <b>افزودن سرور VPN (۱ از ۳)</b>\n\nنام <b>فارسی</b> سرور را وارد کنید (مثلاً: <code>سرور ترکیه</code>).\nبرای انصراف /cancel بفرستید.",
+    vpn_add_volume_step_fa: "➕ <b>افزودن سرور حجمی</b>\n\nنام فارسی سرور حجمی را وارد کنید:",
+    vpn_add_unlimited_step_fa: "➕ <b>افزودن سرور نامحدود اقتصادی</b>\n\nنام فارسی سرور اقتصادی را وارد کنید:",
+    vpn_add_tunnel_step_fa: "➕ <b>افزودن نامحدود ویژه تانل</b>\n\nنام فارسی سرور ویژه تانل را وارد کنید. قیمت‌های پلن تک‌کاربره ثابت هستند:",
+    vpn_add_volume_step_price: "قیمت هر گیگابایت را به {currency} وارد کنید:",
+    vpn_add_unlimited_step_price: "قیمت هر کاربر برای هر ماه را به {currency} وارد کنید:",
     vpn_add_step_en: "➕ <b>افزودن سرور VPN (۲ از ۳)</b>\n\nنام <b>انگلیسی</b> سرور را وارد کنید (یا <code>-</code> برای کپی از فارسی):",
     vpn_add_step_price: "➕ <b>افزودن سرور VPN (۳ از ۳)</b>\n\nقیمت هر <b>۱ گیگابایت</b> را به {currency} وارد کنید (مثلاً: <code>3000</code>):",
-    vpn_server_added: "✅ سرور <b>#{id} — {name}</b> اضافه شد و <b>به‌صورت خودکار در هر دو بخش «خرید VPN» و «دریافت سرور تست»</b> قرار گرفت!",
+    vpn_server_added: "✅ سرور <b>#{id} — {name}</b> با موفقیت اضافه شد.",
     vpn_server_updated: "✅ سرور #{id} بروزرسانی شد.",
-    vpn_delete_confirm: "🗑 آیا مطمئن هستید که سرور <b>#{id} ({name})</b> حذف شود؟\n<i>(لینک‌های تست استفاده‌نشدهٔ آن به حافظهٔ عمومی منتقل می‌شوند و پاک نمی‌شوند)</i>",
+    vpn_delete_confirm: "⚠️ سرور <b>#{id} ({name})</b> حذف شود؟ سفارش‌های قبلی باقی می‌مانند، اما این کار قابل بازگشت نیست.",
     vpn_deleted: "🗑 سرور #{id} حذف شد.",
-    vpn_has_orders: "⚠️ این سرور در {count} سفارش ثبت شده است و قابل حذف نیست. می‌توانید آن را غیرفعال کنید.",
+    vpn_has_orders: "",
     admin_vpn_pool_title:
       "🧪 <b>حافظه لینک‌های سرور تست</b> ({status})\n\n" +
       "🌐 حافظه عمومی (برای همه سرورها): <b>{shared}</b> آماده\n" +
@@ -849,7 +892,7 @@ export const texts = {
 
     // Info pages & commands
     about_text: "ℹ️ <b>About Us</b>\n\n{shop}\n\nYour shop description goes here. Admin can edit this text in <b>Admin Panel → Settings</b>.\n\n📞 Support: {support}",
-    help_text: "❓ <b>Help</b>\n\n• /start — Start &amp; main menu\n• /vpn — Buy VPN &amp; free test\n• /profile — Profile &amp; invite link\n• /wallet — Wallet &amp; top-up\n• /lang — Change language\n• /id — Show your numeric ID\n• /cancel — Cancel current action\n• /help — This help\n\nTo buy, open \"🔐 Buy VPN\" from the main menu or tap \"🧪 Get Test Server\".",
+    help_text: "❓ <b>Help</b>\n\n• /start — Start &amp; main menu\n• /vpn — Buy VPN service\n• /profile — Profile &amp; invite link\n• /wallet — Wallet &amp; top-up\n• /lang — Change language\n• /id — Show your numeric ID\n• /cancel — Cancel current action\n• /help — This help\n\nTo buy, open \"🔐 Buy VPN\" from the main menu and choose a volume or unlimited server.",
     support_text: "💬 <b>Support</b>\n\nTap the button below to contact support:\n{support}",
     contact_admin: "💬 Message Support",
     lang_changed: "✅ Language set to English.",
@@ -1227,11 +1270,28 @@ export const texts = {
     vpn_shop_shortcut_btn: "🔐 Buy VPN ({count} server(s))",
     admin_vpn_btn: "🔐 VPN Servers",
     vpn_add_server_short_btn: "➕ Add Server",
-    admin_vpn_test_btn: "🧪 Test Server Pool",
+    vpn_add_volume_server_btn: "➕ Add Volume Server",
+    vpn_add_unlimited_server_btn: "➕ Add Unlimited Economy Server",
+    vpn_add_tunnel_server_btn: "➕ Add Special Tunnel Server",
+    vpn_delete_server_btn: "🗑 Delete VPN Server",
+    vpn_type_volume: "📊 Volume",
+    vpn_type_unlimited: "♾ Unlimited Economy",
+    vpn_type_tunnel: "🚇 Special Tunnel Unlimited",
+    duration_days_short: "day",
+    btn_delete_user: "🗑 Permanently Delete User",
+    delete_user_confirm: "⚠️ Permanently delete <b>{name}</b> (ID <code>{id}</code>)?\n\nThe user's orders, receipts, wallet transactions, and referral records will also be deleted. This cannot be undone.",
+    yes_delete_user: "🗑 Yes, delete user and their data",
+    user_deleted: "🗑 User and related data deleted.",
+    btn_delete_receipt: "🗑 Delete Payment Receipt",
+    delete_receipt_confirm: "⚠️ Delete the photo and text receipt for top-up <b>#{id}</b>? The top-up request and its status will remain.",
+    yes_delete_receipt: "🗑 Yes, delete receipt",
+    receipt_deleted: "🗑 Receipt deleted; the top-up request was kept.",
+    vpn_test_removed_notice: "🧪 The test server section has been removed.",
+    vpn_test_removed: "⚠️ The test server section has been removed.",
     vpn_disabled: "⚠️ The VPN section is currently disabled.",
     vpn_home_title:
       "🔐 <b>Buy VPN Service</b>\n" +
-      "Select a server to <b>order a custom plan (1–1000 GB • 1–30 days)</b>:",
+      "Choose a volume, unlimited economy, or special tunnel unlimited server:",
     vpn_no_servers: "📭 No active VPN servers are available yet.",
     vpn_server_not_found: "❌ Server not found or inactive.",
     vpn_tests_hub_title:
@@ -1248,10 +1308,33 @@ export const texts = {
     vpn_test_server_line: "🔐 Server: <b>{server}</b>",
     vpn_price_gb_line: "💎 Price per GB: <b>{price} {currency}</b>",
     vpn_price_day_line: "📅 Price per day: <b>{price} {currency}</b>",
+    vpn_price_user_month_line: "💰 Price per user per month: <b>{price} {currency}</b>",
+    vpn_tunnel_tariffs: "💰 Special tunnel single-user plans: 1 month {one}, 2 months {two}, 3 months {three} {currency}",
+    vpn_tunnel_price_range: "Single-user plans {one}–{three} {currency}",
+    vpn_pick_tunnel_months_title: "🚇 <b>Special Tunnel Unlimited</b>\n\n🔐 Server: <b>{server}</b>\n👤 All plans are for one user. Choose a duration:\n1 month: <b>{one} {currency}</b>\n2 months: <b>{two} {currency}</b>\n3 months: <b>{three} {currency}</b>",
+    vpn_tunnel_plan_total: "💰 {months}-month single-user plan: <b>{price} {currency}</b>",
+    vpn_month_unit: "{months} month(s)",
+    vpn_users_unit: "{users} user(s)",
+    vpn_user_month_unit: "user/month",
+    vpn_month_users_line: "📆 Duration: <b>{months}</b> • 👥 Users: <b>{users}</b>",
+    vpn_month_badge: " • 📆 {months}mo",
+    vpn_users_badge: " • 👥 {users}users",
+    vpn_order_short_unlimited: "{months} mo / {users} users",
+    vpn_pick_months_title: "♾ <b>Select Unlimited Plan Duration</b>\n\n🔐 Server: <b>{server}</b>\n💰 Price per user per month: <b>{price} {currency}</b>\nChoose a 1-, 2-, or 3-month plan:",
+    vpn_pick_users_title: "👥 <b>Select User Count</b>\n\nSelected duration: <b>{months}</b>\nChoose 1, 2, or 3 users:",
+    vpn_unlimited_offer_info: "Unlimited plans: 1, 2 or 3 months • for 1, 2 or 3 users",
+    vpn_use_monthly_flow: "For an unlimited plan, choose the monthly duration and user count:",
+
+    vpn_change_months_btn: "📆 Change Months",
+    vpn_change_users_btn: "👥 Change User Count",
+    vpn_edit_price_user_month: "💰 Price per User / Month",
+    vpn_add_volume_step_day_price: "Enter the price per day in {currency} (the order total uses both volume and duration):",
     vpn_base_price_line: "🏷 Base fee: <b>{price} {currency}</b>",
     vpn_range_gb_line: "📊 Volume range: <b>{min}–{max} GB</b>",
     vpn_range_days_line: "⏱ Duration range: <b>{min}–{max} days</b>",
-    vpn_buy_btn: "🛒 Buy Custom Plan (GB & Days)",
+    vpn_buy_btn: "🛒 Buy Service",
+    vpn_pick_unlimited_days_title: "♾ <b>Buy Unlimited Server</b>\n\n🔐 Server: <b>{server}</b>\n💰 Daily price: <b>{price} {currency}</b>\nChoose a duration from <b>{min} to {max} days</b>:",
+    vpn_custom_days_unlimited_prompt: "✏️ <b>Unlimited plan duration</b>\n\nSend a number of days between <b>{min}</b> and <b>{max}</b>.",
     vpn_gb_unit: "{gb} GB",
     vpn_custom_gb_btn: "✏️ Custom volume ({min}–{max} GB)",
     vpn_custom_days_btn: "✏️ Custom duration ({min}–{max} days)",
@@ -1277,7 +1360,7 @@ export const texts = {
     vpn_invalid_days: "⚠️ Invalid duration. Please enter an integer between {min} and {max} days.",
     vpn_order_gb_line: "📊 Volume: <b>{gb} GB</b>",
     vpn_order_gb_badge: " • 📊 {gb}G",
-    vpn_paid_manual_note: "📌 <i>Paid VPN plans are delivered manually by the admin after payment confirmation. (Only test servers are instant)</i>",
+    vpn_paid_manual_note: "📌 <i>Your VPN order will be delivered by the admin after payment confirmation.</i>",
     vpn_change_gb_btn: "📊 Change GB",
     vpn_change_days_btn: "⏱ Change Days",
     vpn_test_already_today: "⏰ You already claimed today's test for this server! Try again tomorrow (after 00:00 IRST) or pick another server.",
@@ -1303,21 +1386,19 @@ export const texts = {
     admin_vpn_title:
       "🔐 <b>Manage VPN Servers</b>\n\n" +
       "🖥 Servers: <b>{active}</b> active / <b>{total}</b> total\n" +
-      "<i>(Every active server is auto-listed in both Buy VPN &amp; Get Test Server)</i>\n" +
-      "🧪 Total ready test links: <b>{avail}</b> | Delivered: <b>{used}</b> (today: <b>{today}</b>)",
+      "Manage volume, unlimited economy, and special tunnel unlimited servers separately.",
     vpn_add_server_btn: "➕ Add New VPN Server",
     admin_vpn_server_detail:
       "🔐 <b>VPN Server #{id}</b> ({status})\n" +
-      "<i>🔄 Auto-synced with \"Get Test Server\"</i>\n\n" +
       "🏳️ Flag/Icon: {flag}\n" +
       "🇮🇷 Name (FA): <b>{name_fa}</b>\n" +
       "🇬🇧 Name (EN): <b>{name_en}</b>\n" +
       "💎 Price/GB: <b>{price_gb} {currency}</b>\n" +
-      "📅 Price/Day: <b>{price_day} {currency}</b>\n" +
+      "📅 Price/Day (volume): <b>{price_day} {currency}</b>\n" +
+      "💰 Economy rate / tunnel tariffs: <b>{price_user_month}</b>\n" +
       "🏷 Base Fee: <b>{base_price} {currency}</b>\n" +
       "📊 Volume range: <b>{min_gb}–{max_gb} GB</b>\n" +
       "⏱ Duration range: <b>{min_days}–{max_days} days</b>\n" +
-      "🧪 Ready test links: <b>{ded_avail}</b> dedicated + <b>{shared_avail}</b> shared\n" +
       "↕️ Sort order: <b>{sort_order}</b>\n\n" +
       "📝 Description:\n<i>{desc}</i>",
     vpn_manage_pool_btn: "💾 Test Server Pool ({count} ready)",
@@ -1342,13 +1423,18 @@ export const texts = {
     vpn_edit_gb_prompt: "📊 Enter the new value for <b>{label}</b> (integer 1–1000 GB):",
     vpn_edit_days_prompt: "⏱ Enter the new value for <b>{label}</b> (integer 1–30 days):",
     vpn_add_step_fa: "➕ <b>Add VPN Server (1/3)</b>\n\nEnter the <b>Persian</b> server name (e.g. <code>سرور ترکیه</code>).\nSend /cancel to abort.",
+    vpn_add_volume_step_fa: "➕ <b>Add Volume Server</b>\n\nEnter the Persian name of the volume server:",
+    vpn_add_unlimited_step_fa: "➕ <b>Add Unlimited Economy Server</b>\n\nEnter the Persian name of the economic server:",
+    vpn_add_tunnel_step_fa: "➕ <b>Add Special Tunnel Unlimited Server</b>\n\nEnter the Persian name of the special tunnel server. Its single-user tariffs are fixed:",
+    vpn_add_volume_step_price: "Enter the price per GB in {currency}:",
+    vpn_add_unlimited_step_price: "Enter the price per user per month in {currency}:",
     vpn_add_step_en: "➕ <b>Add VPN Server (2/3)</b>\n\nEnter the <b>English</b> server name (or <code>-</code> to copy Persian):",
     vpn_add_step_price: "➕ <b>Add VPN Server (3/3)</b>\n\nEnter the price per <b>1 GB</b> in {currency} (e.g. <code>3000</code>):",
-    vpn_server_added: "✅ Server <b>#{id} — {name}</b> added and <b>automatically listed in both Buy VPN &amp; Get Test Server</b>!",
+    vpn_server_added: "✅ Server <b>#{id} — {name}</b> added successfully.",
     vpn_server_updated: "✅ Server #{id} updated.",
-    vpn_delete_confirm: "🗑 Delete server <b>#{id} ({name})</b>?\n<i>(Any unused dedicated test links are moved back to the shared pool)</i>",
+    vpn_delete_confirm: "⚠️ Delete server <b>#{id} ({name})</b>? Existing orders will remain, but this cannot be undone.",
     vpn_deleted: "🗑 Server #{id} deleted.",
-    vpn_has_orders: "⚠️ This server has {count} existing order(s) and cannot be deleted. You can deactivate it instead.",
+    vpn_has_orders: "",
     admin_vpn_pool_title:
       "🧪 <b>Test Server Link Pool</b> ({status})\n\n" +
       "🌐 Shared pool (all servers): <b>{shared}</b> ready\n" +

@@ -631,11 +631,14 @@ export async function showMyOrders(env, settings, chatId, lang, userId, page = 0
     const lines = orders.map((o) => {
       const name = esc(productName(o, lang));
       const qtyTxt = (o.quantity || 1) > 1 ? ` ×${o.quantity}` : "";
+      const unlimitedBadge = (o.vpn_months || 0) > 0
+        ? `${t(lang, "vpn_month_badge", { months: o.vpn_months })}${t(lang, "vpn_users_badge", { users: o.vpn_users })}`
+        : "";
       const gbBadge = (o.vpn_gb || 0) > 0 ? t(lang, "vpn_order_gb_badge", { gb: o.vpn_gb }) : "";
       const durBadge = (o.duration_days || 0) > 0 ? t(lang, "order_duration_badge", { days: o.duration_days }) : "";
       const delivBadge = (o.delivery_count || 0) > 0 ? t(lang, "order_delivered_badge") : "";
       return (
-        `<b>#${o.id}</b> • ${name}${qtyTxt}${gbBadge}${durBadge}\n` +
+        `<b>#${o.id}</b> • ${name}${qtyTxt}${gbBadge}${durBadge}${unlimitedBadge}\n` +
         `💰 ${fmtPrice(o.total_price)} ${cur} (${payMethodLabel(lang, o.payment_method)})\n` +
         `${statusLabel(lang, o.status)}${delivBadge} • <i>${formatShortDate(o.created_at)}</i>`
       );
