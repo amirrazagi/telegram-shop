@@ -8,7 +8,7 @@ import worker, { handleCallback, handleMessage } from "../src/index.js";
 import { texts } from "../src/i18n.js";
 import { SETTINGS_DEF } from "../src/settings-schema.js";
 import { BROADCAST_BATCH_SIZE } from "../src/admin.js";
-import { claimVpnTestLink, countProducts, getFullStats, listProducts, placeVpnOrder } from "../src/db.js";
+import { claimVpnTestLink, countProducts, createVpnServer, getFullStats, listProducts, placeVpnOrder } from "../src/db.js";
 import { iranDateKey, isValidImageRef, parseStrictInt, timingSafeEqual } from "../src/utils.js";
 import { vpnUnlimitedPlanPrice } from "../src/vpn-pricing.js";
 
@@ -1486,9 +1486,9 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     assert.equal(volumeServer.price_per_day, 500);
     assert.equal(unlimitedServer.price_per_user_month, 0);
     for (const [months, prices] of Object.entries({
-      1: [100000, 140000, 175000],
-      2: [200000, 245000, 285000],
-      3: [255000, 310000, 370000],
+      1: [89000, 129000, 159000],
+      2: [189000, 269000, 339000],
+      3: [259000, 369000, 459000],
     })) {
       prices.forEach((price, index) => assert.equal(vpnUnlimitedPlanPrice(unlimitedServer, Number(months), index + 1), price));
     }
@@ -1535,7 +1535,7 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     await handleCallback(h.env, makeCb(buyer, `vpn:ucfm:${unlimitedId}:2:3`));
     const confirm = h.calls.find((c) => c.method === "editMessageText").body;
     assert.match(confirm.text, /نامحدود/);
-    assert.match(confirm.text, /285,000/);
+    assert.match(confirm.text, /339,000/);
     assert.doesNotMatch(confirm.text, /<b>5,000 تومان/);
     assert.doesNotMatch(confirm.text, /1,234/);
     const payBtn = confirm.reply_markup.inline_keyboard.flat().find((b) => b.callback_data.startsWith(`vpnub:${unlimitedId}:2:3:m:`));
@@ -1546,7 +1546,7 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     assert.equal(priorOrder.duration_days, 0);
     assert.equal(priorOrder.vpn_months, 2);
     assert.equal(priorOrder.vpn_users, 3);
-    assert.equal(priorOrder.total_price, 285000);
+    assert.equal(priorOrder.total_price, 339000);
     h.clearCalls();
     await handleCallback(h.env, makeCb(buyer, "menu:orders"));
     const myOrders = h.calls.find((c) => c.method === "editMessageText").body.text;
@@ -1562,18 +1562,18 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     await handleCallback(h.env, makeCb(buyer, `vpn:um:${tunnelId}`));
     const tunnelPicker = h.calls.find((c) => c.method === "editMessageText").body;
     const tunnelButtons = tunnelPicker.reply_markup.inline_keyboard.flat();
-    for (const [months, price] of [[1, "280,000"], [2, "330,000"], [3, "400,000"]]) {
+    for (const [months, price] of [[1, "169,000"], [2, "289,000"], [3, "389,000"]]) {
       assert.ok(tunnelButtons.some((b) => b.callback_data === `vpn:ucfm:${tunnelId}:${months}:1`));
       assert.equal(tunnelButtons.some((b) => b.callback_data === `vpn:uu:${tunnelId}:${months}`), false);
     }
     assert.match(tunnelPicker.text, /تک‌کاربره/);
-    assert.match(tunnelPicker.text, /280,000/);
-    assert.match(tunnelPicker.text, /330,000/);
-    assert.match(tunnelPicker.text, /400,000/);
+    assert.match(tunnelPicker.text, /169,000/);
+    assert.match(tunnelPicker.text, /289,000/);
+    assert.match(tunnelPicker.text, /389,000/);
     assert.deepEqual(await placeVpnOrder(h.env, {
       userId: buyer.id, serverId: tunnelId, gb: 0, days: 0, months: 1, users: 2, paymentMethod: "manual",
     }), { ok: false, reason: "invalid_users" });
-    for (const [months, price] of [[1, 280000], [2, 330000], [3, 400000]]) {
+    for (const [months, price] of [[1, 169000], [2, 289000], [3, 389000]]) {
       h.clearCalls();
       await handleCallback(h.env, makeCb(buyer, `vpn:ucfm:${tunnelId}:${months}:1`));
       const tunnelConfirm = h.calls.find((c) => c.method === "editMessageText").body;
@@ -1741,6 +1741,48 @@ test("30. Admin can delete a top-up receipt and permanently delete a user with r
     assert.equal(await h.DB.prepare("SELECT id FROM topup_requests WHERE user_id = ?").bind(buyer.id).first(), null);
     assert.equal(await h.DB.prepare("SELECT id FROM wallet_transactions WHERE user_id = ?").bind(buyer.id).first(), null);
     assert.equal((await h.DB.prepare("SELECT referred_by FROM users WHERE id = ?").bind(other.id).first()).referred_by, null);
+  } finally {
+    h.restore();
+  }
+});
+
+test("31. Existing volume VPN entries are upgraded to MRC retail prices once", async () => {
+  const h = createHarness();
+  try {
+    const samples = [
+      ["اقتصادی حجمی", "Volume Economy", 5000],
+      ["وایرگارد + OpenVPN", "WireGuard + OpenVPN", 9000],
+      ["فول تانل نیم‌بها چندسروره", "Full Tunnel Multi-server", 7000],
+      ["نت ملی", "National Internet", 6500],
+    ];
+    for (const [nameFa, nameEn] of samples) {
+      await h.DB.prepare(
+        "INSERT INTO vpn_servers (name_fa, name_en, server_type, price_per_gb, price_per_day) VALUES (?, ?, 'volume', 3000, 1000)"
+      ).bind(nameFa, nameEn).run();
+    }
+
+    const admin = { id: 100, first_name: "Admin", language_code: "fa" };
+    await handleMessage(h.env, makeMsg(admin, "/start"));
+    const rows = (await h.DB.prepare(
+      "SELECT name_fa, price_per_gb, price_per_day FROM vpn_servers WHERE name_fa IN (?, ?, ?, ?) ORDER BY id"
+    ).bind(...samples.map(([nameFa]) => nameFa)).all()).results;
+    assert.deepEqual(rows.map((row) => [row.name_fa, row.price_per_gb, row.price_per_day]),
+      samples.map(([nameFa, , price]) => [nameFa, price, 0]));
+
+    const addedId = await createVpnServer(h.env, {
+      name_fa: "وایرگارد + OpenVPN جدید",
+      name_en: "New WireGuard + OpenVPN",
+      server_type: "volume",
+      price_per_gb: 1000,
+      price_per_day: 500,
+    });
+    const added = await h.DB.prepare("SELECT price_per_gb, price_per_day FROM vpn_servers WHERE id = ?").bind(addedId).first();
+    assert.deepEqual(added, { price_per_gb: 9000, price_per_day: 0 });
+
+    await h.DB.prepare("UPDATE vpn_servers SET price_per_gb = 12345 WHERE name_fa = ?").bind(samples[0][0]).run();
+    await handleMessage(h.env, makeMsg(admin, "/vpn"));
+    const edited = await h.DB.prepare("SELECT price_per_gb FROM vpn_servers WHERE name_fa = ?").bind(samples[0][0]).first();
+    assert.equal(edited.price_per_gb, 12345, "the one-time retail update should not overwrite later admin edits");
   } finally {
     h.restore();
   }

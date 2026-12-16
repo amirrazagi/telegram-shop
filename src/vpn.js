@@ -51,7 +51,7 @@ import {
   userLink,
 } from "./utils.js";
 import { payMethodLabel, sendReferralCommissionNotification, statusLabel } from "./views.js";
-import { ECONOMY_PLAN_PRICES, isTunnelVpnServer, isUnlimitedVpnServer, TUNNEL_PLAN_PRICES, vpnUnlimitedPlanPrice } from "./vpn-pricing.js";
+import { ECONOMY_PLAN_PRICES, isTunnelVpnServer, isUnlimitedVpnServer, TUNNEL_PLAN_PRICES, volumeRetailPriceForServer, vpnUnlimitedPlanPrice } from "./vpn-pricing.js";
 
 const GB_PRESETS = [1, 5, 10, 20, 30, 50, 100, 150, 200, 300, 500, 1000];
 const DAY_PRESETS = [1, 3, 7, 10, 14, 15, 20, 30];
@@ -1054,6 +1054,20 @@ export async function handleVpnAdminStateMessage(env, settings, msg, lang) {
           name_fa: d.name_fa,
           name_en: nameEn,
           server_type: d.serverType,
+        });
+        await clearState(env, from.id);
+        await sendMessage(env, chatId, t(lang, "vpn_server_added", { id: newId, name: esc(lang === "en" ? nameEn : d.name_fa) }));
+        await showAdminVpnServerDetail(env, settings, chatId, lang, newId, null);
+        return true;
+      }
+      const fixedVolumePrice = volumeRetailPriceForServer({ server_type: "volume", name_fa: d.name_fa, name_en: nameEn });
+      if (fixedVolumePrice !== null) {
+        const newId = await createVpnServer(env, {
+          name_fa: d.name_fa,
+          name_en: nameEn,
+          server_type: "volume",
+          price_per_gb: fixedVolumePrice,
+          price_per_day: 0,
         });
         await clearState(env, from.id);
         await sendMessage(env, chatId, t(lang, "vpn_server_added", { id: newId, name: esc(lang === "en" ? nameEn : d.name_fa) }));
