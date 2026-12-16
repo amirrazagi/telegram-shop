@@ -2,6 +2,7 @@
 
 import { t } from "./i18n.js";
 import { cardTransferDetails } from "./card-payment.js";
+import { WELCOME_IMAGE_BYTES } from "./welcome-image.js";
 import {
   MAX_ORDER_QTY,
   awardReferralCommission,
@@ -121,7 +122,11 @@ export async function showMainMenu(env, settings, chatId, lang, from, sourceMsg 
     text = `${t(lang, "maintenance_banner")}\n\n${text}`;
   }
 
-  return renderView(env, chatId, sourceMsg, text, mainMenuKeyboard(env, settings, lang, from?.id));
+  const menu = mainMenuKeyboard(env, settings, lang, from?.id);
+  if (isNew) {
+    return renderPhotoView(env, chatId, sourceMsg, WELCOME_IMAGE_BYTES, text, text, menu);
+  }
+  return renderView(env, chatId, sourceMsg, text, menu);
 }
 
 export async function showMaintenanceNotice(env, settings, chatId, lang, sourceMsg = null) {

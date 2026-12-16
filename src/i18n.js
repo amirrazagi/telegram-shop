@@ -3,7 +3,7 @@
 export const texts = {
   fa: {
     choose_lang: "🌐 لطفاً زبان خود را انتخاب کنید:",
-    welcome_new: "👋 سلام {name} عزیز!\nبه {shop} خوش آمدید 🎉\n\nاز منوی زیر می‌تونید خریدتون رو شروع کنید.",
+    welcome_new: "⚡️ به دنیای خدمات MRC VPN خوش اومدی!\n\nاینجا همه‌چیز برای یه خرید سریع، راحت و بدون دردسر آماده‌ست!\n\n🔥 امکانات فروشگاه:\n\n🚀 خرید انواع سرویس‌های VPN و گیمینگ\n🌐 تنوع سرویس و پلن‌های مختلف\n🎁 تست رایگان قبل از خرید\n💳 پرداخت آسان و ثبت سفارش\n📦 تحویل سریع و خودکار\n💎 کیف پول و دریافت اعتبار هدیه\n👥 سیستم دعوت دوستان و کسب درآمد\n🎧 پشتیبانی و پیگیری سفارشات\n\n━━━━━━━━━━━━━━━━\n\n🛒 انتخاب کن، سفارش بده و سریع تحویل بگیر!\n\nMRC VPN | کیفیت در کنار اعتماد",
     welcome_back: "👋 خوش برگشتی {name} عزیز!\nبه {shop} خوش آمدید 🎉",
     footer_hint: "برای تغییر زبان /lang رو بفرستید 🌐",
     maintenance_banner: "⚠️ <i>توجه: حالت تعمیر فروشگاه فعال است (فقط ادمین‌ها دسترسی دارند).</i>",
@@ -773,7 +773,7 @@ export const texts = {
 
   en: {
     choose_lang: "🌐 Please choose your language:",
-    welcome_new: "👋 Hello {name}!\nWelcome to {shop} 🎉\n\nUse the menu below to start shopping.",
+    welcome_new: "⚡️ Welcome to MRC VPN services!\n\nEverything is ready for a fast, easy, hassle-free purchase!\n\n🔥 What you can do:\n\n🚀 Buy VPN and gaming services\n🌐 Explore a variety of services and plans\n🎁 Try before you buy\n💳 Easy payment and ordering\n📦 Fast, automated delivery\n💎 Wallet and bonus credit\n👥 Invite friends and earn\n🎧 Support and order tracking\n\n━━━━━━━━━━━━━━━━\n\n🛒 Choose, order, and get your service quickly!\n\nMRC VPN | Quality you can trust",
     welcome_back: "👋 Welcome back {name}!\nWelcome to {shop} 🎉",
     footer_hint: "Send /lang to change language 🌐",
     maintenance_banner: "⚠️ <i>Note: Maintenance mode is ON (only admins can access).</i>",

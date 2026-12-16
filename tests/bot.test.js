@@ -89,7 +89,20 @@ function createHarness({ adminId = "100", blockedUsers = new Set(), failSendPhot
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts) => {
     const method = String(url).split("/").pop();
-    const body = opts?.body ? JSON.parse(opts.body) : {};
+    let body = {};
+    if (opts?.body instanceof FormData) {
+      for (const [key, value] of opts.body.entries()) {
+        if (value instanceof Blob) {
+          body[key] = { name: value.name || "", size: value.size, type: value.type };
+        } else if (key === "reply_markup") {
+          body[key] = JSON.parse(value);
+        } else {
+          body[key] = value;
+        }
+      }
+    } else if (opts?.body) {
+      body = JSON.parse(opts.body);
+    }
     calls.push({ method, body });
 
     // Validate Telegram callback_data <= 64 UTF-8 bytes on EVERY outgoing keyboard!
@@ -321,8 +334,11 @@ test("Bug fix: language selection answers callback query ONLY ONCE and shows wel
     await handleCallback(h.env, makeCb(user, "lang:en"));
     const answers = h.calls.filter((c) => c.method === "answerCallbackQuery");
     assert.equal(answers.length, 1, "answerCallbackQuery must be called exactly once");
-    const edit = h.calls.find((c) => c.method === "editMessageText");
-    assert.match(edit.body.text, /Hello Sara!/); // welcome_new, NOT welcome_back!
+    const welcomePhoto = h.calls.find((c) => c.method === "sendPhoto");
+    assert.ok(welcomePhoto);
+    assert.equal(welcomePhoto.body.photo.type, "image/jpeg");
+    assert.ok(welcomePhoto.body.photo.size > 100_000);
+    assert.match(welcomePhoto.body.caption, /Welcome to MRC VPN services!/); // welcome_new, NOT welcome_back!
   } finally {
     h.restore();
   }
@@ -888,7 +904,7 @@ test("Auto-migration: completely empty D1 database initializes automatically", a
   try {
     const user = { id: 888, first_name: "Fresh" };
     await handleMessage(h.env, makeMsg(user, "/start fa"));
-    assert.ok(h.calls.some((c) => c.method === "sendMessage"));
+    assert.ok(h.calls.some((c) => c.method === "sendPhoto"));
     h.clearCalls();
     await handleCallback(h.env, makeCb(user, "menu:profile"));
     assert.equal(h.calls.filter((c) => c.method === "answerCallbackQuery").length, 1);
@@ -1849,4 +1865,11 @@ test("Card-transfer checkout shows destination and native copy buttons for shop 
   } finally {
     h.restore();
   }
+});
+
+
+test("New-user welcome message uses the supplied MRC VPN marketing copy", () => {
+  assert.match(texts.fa.welcome_new, /به دنیای خدمات MRC VPN خوش اومدی/);
+  assert.match(texts.fa.welcome_new, /خرید انواع سرویس‌های VPN و گیمینگ/);
+  assert.match(texts.fa.welcome_new, /کیفیت در کنار اعتماد/);
 });
