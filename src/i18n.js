@@ -64,6 +64,16 @@ export const texts = {
     copy_payment_amount_btn: "📋 کپی مبلغ",
     copy_payment_card_btn: "📋 کپی شماره کارت",
     order_created_wallet: "✅ <b>پرداخت با موفقیت انجام شد و سفارش ثبت گردید!</b>\n\n🧾 شماره سفارش: <b>#{id}</b>\n📦 محصول: {product}\n🔢 تعداد: {qty}\n💰 مبلغ پرداخت‌شده: <b>{price} {currency}</b>\n💳 موجودی باقی‌مانده: <b>{balance} {currency}</b>\n\nممنون از خریدتون 🙏",
+    order_receipt_btn: "📸 ارسال رسید پرداخت",
+    admin_view_receipt_btn: "👁️ مشاهده تصویر رسید",
+    order_receipt_unavailable: "⚠️ این سفارش امکان ارسال رسید ندارد؛ فقط سفارش کارت‌به‌کارتِ در انتظار بررسی رسید می‌پذیرد.",
+    order_receipt_prompt: "رسید پرداخت سفارش <b>#{id}</b> را به صورت عکس فیش یا کد رهگیری همین‌جا ارسال کنید.\nبرای لغو /cancel را بفرستید.",
+    order_receipt_required: "لطفاً عکس رسید یا کد رهگیری را بفرستید؛ برای لغو /cancel را ارسال کنید.",
+    order_receipt_submitted: "✅ رسید پرداخت سفارش <b>#{id}</b> برای ادمین ارسال شد. پس از بررسی، وضعیت سفارش به شما اطلاع داده می‌شود.",
+    order_receipt_sent_status: "✅ رسید ارسال شده؛ در انتظار بررسی",
+    order_receipt_missing_status: "⌛ هنوز رسیدی ارسال نشده",
+    order_receipt_admin: "📥 <b>رسید پرداخت سفارش #{id}</b>\n👤 مشتری: {customer} (<code>{user_id}</code>)\n📦 محصول: {product}\n💰 مبلغ: <b>{price} {currency}</b>{receipt_text}",
+    order_receipt_text_admin: "\n🧾 کد/توضیح رسید: <code>{text}</code>",
     order_failed: "❌ خطا در ثبت سفارش. لطفاً دوباره تلاش کنید.",
 
     // Orders
@@ -390,6 +400,7 @@ export const texts = {
       "💰 مبلغ کل: <b>{price} {currency}</b>\n" +
       "💳 روش پرداخت: {method}\n" +
       "📅 تاریخ ثبت: {date}" +
+      "\n{receipt_line}" +
       "{delivery_line}" +
       "{refund_line}",
     order_delivered_line: "\n📬 تحویل دستی: <b>{count} مورد</b> ({date})",
@@ -538,6 +549,22 @@ export const texts = {
     vpn_menu_btn: "🔐 خرید VPN",
     vpn_direct_test_btn: "🧪 دریافت سرور تست",
     vpn_shop_shortcut_btn: "🔐 خرید VPN ({count} سرور)",
+    testimonials_menu_btn: "⭐ رضایت مشتریان",
+    admin_testimonials_btn: "⭐ مدیریت رضایت مشتریان",
+    testimonials_admin_title: "⭐ <b>تصاویر رضایت مشتریان</b> ({total} مورد):",
+    testimonials_admin_empty: "هنوز تصویری برای رضایت مشتریان ثبت نشده است.",
+    testimonial_add_btn: "➕ افزودن تصویر رضایت",
+    testimonial_upload_prompt: "عکس رضایت مشتری را به‌صورت تصویر (Photo) ارسال کنید. می‌توانید کپشن کوتاهی هم همراه عکس بنویسید. برای لغو /cancel را بفرستید.",
+    testimonial_saved: "✅ تصویر رضایت مشتری ثبت شد.",
+    testimonial_photo_required: "لطفاً عکس را به‌صورت تصویر (Photo) ارسال کنید؛ فایل یا متن پذیرفته نمی‌شود. برای لغو /cancel را بفرستید.",
+    testimonial_delete_btn: "🗑 حذف تصویر",
+    testimonial_delete_confirm: "این تصویر رضایت حذف شود؟",
+    testimonial_deleted: "✅ تصویر رضایت حذف شد.",
+    testimonial_not_found: "تصویر رضایت پیدا نشد.",
+    testimonials_gallery_title: "⭐ رضایت مشتریان",
+    testimonials_gallery_empty: "هنوز تصویری از رضایت مشتریان ثبت نشده است.",
+    testimonial_prev_btn: "⬅️ قبلی",
+    testimonial_next_btn: "بعدی ➡️",
     admin_vpn_btn: "🔐 سرورهای VPN",
     admin_price_management_btn: "💰 مدیریت قیمت‌ها",
     price_management_title: "💰 <b>مدیریت قیمت‌ها</b>\nهمهٔ قیمت‌ها را از این بخش مدیریت کنید:",
@@ -834,6 +861,16 @@ export const texts = {
     copy_payment_amount_btn: "📋 Copy amount",
     copy_payment_card_btn: "📋 Copy card number",
     order_created_wallet: "✅ <b>Payment successful &amp; order confirmed!</b>\n\n🧾 Order ID: <b>#{id}</b>\n📦 Product: {product}\n🔢 Quantity: {qty}\n💰 Paid: <b>{price} {currency}</b>\n💳 Remaining balance: <b>{balance} {currency}</b>\n\nThank you for your purchase 🙏",
+    order_receipt_btn: "📸 Send payment receipt",
+    admin_view_receipt_btn: "👁️ View receipt image",
+    order_receipt_unavailable: "⚠️ This order cannot accept a receipt. Only pending card-transfer orders can receive one.",
+    order_receipt_prompt: "Send a photo of the receipt or the transaction tracking code for order <b>#{id}</b> here.\nSend /cancel to abort.",
+    order_receipt_required: "Please send a receipt photo or tracking code. Send /cancel to abort.",
+    order_receipt_submitted: "✅ Payment receipt for order <b>#{id}</b> was sent to the admin. We will notify you after review.",
+    order_receipt_sent_status: "✅ Receipt sent; awaiting review",
+    order_receipt_missing_status: "⌛ No receipt submitted yet",
+    order_receipt_admin: "📥 <b>Payment receipt for order #{id}</b>\n👤 Customer: {customer} (<code>{user_id}</code>)\n📦 Product: {product}\n💰 Amount: <b>{price} {currency}</b>{receipt_text}",
+    order_receipt_text_admin: "\n🧾 Receipt code/note: <code>{text}</code>",
     order_failed: "❌ Failed to place order. Please try again.",
 
     // Orders
@@ -1160,6 +1197,7 @@ export const texts = {
       "💰 Total: <b>{price} {currency}</b>\n" +
       "💳 Method: {method}\n" +
       "📅 Created: {date}" +
+      "\n{receipt_line}" +
       "{delivery_line}" +
       "{refund_line}",
     order_delivered_line: "\n📬 Manual delivery: <b>{count} item(s)</b> ({date})",
@@ -1308,6 +1346,22 @@ export const texts = {
     vpn_menu_btn: "🔐 Buy VPN",
     vpn_direct_test_btn: "🧪 Get Test Server",
     vpn_shop_shortcut_btn: "🔐 Buy VPN ({count} server(s))",
+    testimonials_menu_btn: "⭐ Customer reviews",
+    admin_testimonials_btn: "⭐ Manage customer reviews",
+    testimonials_admin_title: "⭐ <b>Customer review images</b> ({total}):",
+    testimonials_admin_empty: "No customer review images have been added yet.",
+    testimonial_add_btn: "➕ Add review image",
+    testimonial_upload_prompt: "Send the customer's review as a photo. You may add a short caption. Send /cancel to abort.",
+    testimonial_saved: "✅ Customer review image saved.",
+    testimonial_photo_required: "Please send the image as a photo (not a document or text). Send /cancel to abort.",
+    testimonial_delete_btn: "🗑 Delete image",
+    testimonial_delete_confirm: "Delete this customer review image?",
+    testimonial_deleted: "✅ Review image deleted.",
+    testimonial_not_found: "Review image not found.",
+    testimonials_gallery_title: "⭐ Customer reviews",
+    testimonials_gallery_empty: "No customer review images have been added yet.",
+    testimonial_prev_btn: "⬅️ Previous",
+    testimonial_next_btn: "Next ➡️",
     admin_vpn_btn: "🔐 VPN Servers",
     admin_price_management_btn: "💰 Price Management",
     price_management_title: "💰 <b>Price Management</b>\nManage all prices from this section:",

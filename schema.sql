@@ -106,6 +106,8 @@ CREATE TABLE IF NOT EXISTS orders (
   refunded          INTEGER NOT NULL DEFAULT 0, -- 1 once wallet refund was issued
   delivery_count    INTEGER NOT NULL DEFAULT 0, -- number of items/files delivered manually
   delivered_at      TEXT,                       -- last manual delivery timestamp
+  receipt_file_id   TEXT NOT NULL DEFAULT '',   -- Telegram file_id for card-transfer receipt photo
+  receipt_text      TEXT NOT NULL DEFAULT '',   -- receipt tracking code or note
   is_archived       INTEGER NOT NULL DEFAULT 0, -- 1 = moved to archive
   archive_batch_id  INTEGER,                    -- archive_batches.id
   archived_at       TEXT,                       -- archive timestamp
@@ -176,6 +178,15 @@ CREATE TABLE IF NOT EXISTS user_state (
   step       INTEGER NOT NULL DEFAULT 0,
   data       TEXT DEFAULT '{}',                 -- JSON
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Customer testimonials managed from the admin panel (Telegram photo file IDs)
+CREATE TABLE IF NOT EXISTS testimonials (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  photo_file_id TEXT NOT NULL,
+  caption       TEXT NOT NULL DEFAULT '',
+  created_by    INTEGER,
+  created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Dynamic shop settings (all editable from Admin Panel)

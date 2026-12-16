@@ -44,6 +44,7 @@ import {
   showShop,
   showShopAllProducts,
   showShopCategory,
+  showTestimonials,
   showSupport,
   showTopupAmounts,
   showUserTopups,
@@ -51,6 +52,7 @@ import {
   showWalletTransactions,
   startCustomTopupAmount,
   startTopupReceiptStep,
+  startOrderReceipt,
 } from "./views.js";
 import { handleAdminCallback, handleAdminStateMessage, showAdminPanel } from "./admin.js";
 import { handleVpnUserCallback, handleVpnUserStateMessage, showVpnHome } from "./vpn.js";
@@ -331,6 +333,15 @@ export async function handleCallback(env, cb) {
       if (!id) return await showShop(env, settings, chatId, lang, 0, sourceMsg);
       return await showProduct(env, settings, chatId, lang, id, sourceMsg);
     }
+    if (data.startsWith("ord:receipt:")) {
+      const orderId = parsePositiveId(data.slice("ord:receipt:".length));
+      if (!orderId) {
+        await answerCb();
+        return renderView(env, chatId, sourceMsg, t(lang, "order_receipt_unavailable"), backKeyboard(lang, "menu:orders"));
+      }
+      await answerCb();
+      return startOrderReceipt(env, settings, chatId, lang, from.id, orderId, sourceMsg);
+    }
     if (data.startsWith("ord:")) {
       const parts = data.split(":");
       const id = parsePositiveId(parts[1]);
@@ -382,6 +393,8 @@ export async function handleCallback(env, cb) {
     }
 
     // Info pages
+    if (data === "menu:reviews") return await showTestimonials(env, settings, chatId, lang, 0, sourceMsg);
+    if (data.startsWith("reviews:p:")) return await showTestimonials(env, settings, chatId, lang, parsePage(data.slice("reviews:p:".length)), sourceMsg);
     if (data === "menu:about") return await showAbout(env, settings, chatId, lang, sourceMsg);
     if (data === "menu:help") return await showHelp(env, settings, chatId, lang, sourceMsg);
     if (data === "menu:support") return await showSupport(env, settings, chatId, lang, sourceMsg);

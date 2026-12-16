@@ -477,6 +477,7 @@ async function handleVpnBuyConfirm(
         });
   const userRows = [
     ...(paymentInfo?.copyButtons || []),
+    ...(paymentMethod === "wallet" ? [] : [[{ text: t(lang, "order_receipt_btn"), callback_data: `ord:receipt:${result.orderId}` }]]),
     [{ text: t(lang, "my_orders"), callback_data: "menu:orders" }],
     [{ text: t(lang, "main_menu_btn"), callback_data: "menu:main" }],
   ];

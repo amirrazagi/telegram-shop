@@ -27,6 +27,11 @@ import {
   createProduct,
   deleteCategorySafe,
   deleteProductSafe,
+  createTestimonial,
+  countTestimonials,
+  deleteTestimonial,
+  getTestimonial,
+  listTestimonials,
   fetchBroadcastBatch,
   getAdminCounters,
   getArchiveBatch,
@@ -77,7 +82,7 @@ import {
   supportHandle,
   validateSettingInput,
 } from "./settings-schema.js";
-import { copyMessageToUser, notifyUser, notifyUserPhoto, renderPhotoView, renderView, sendMessage } from "./telegram.js";
+import { copyMessageToUser, notifyUser, notifyUserPhoto, renderPhotoView, renderView, sendMessage, sendPhoto } from "./telegram.js";
 import {
   esc,
   extractPhotoFileId,
@@ -569,6 +574,10 @@ async function showAdminOrderDetail(env, settings, chatId, lang, orderId, source
     delivCount > 0
       ? t(lang, "order_delivered_line", { count: delivCount, date: formatShortDate(o.delivered_at || o.updated_at) })
       : "";
+  const receiptLine = o.payment_method === "manual"
+    ? t(lang, o.receipt_file_id || o.receipt_text ? "order_receipt_sent_status" : "order_receipt_missing_status") +
+      (o.receipt_text ? `: ${esc(truncate(o.receipt_text, 200))}` : "")
+    : "";
   const text = t(lang, "admin_order_detail", {
     id: o.id,
     status: statusLabel(lang, o.status),
@@ -585,6 +594,7 @@ async function showAdminOrderDetail(env, settings, chatId, lang, orderId, source
     method: payMethodLabel(lang, o.payment_method),
     date: formatShortDate(o.created_at),
     delivery_line: deliveryLine,
+    receipt_line: receiptLine,
     refund_line: o.refunded ? t(lang, "order_refunded_line") : "",
   });
 
@@ -596,6 +606,9 @@ async function showAdminOrderDetail(env, settings, chatId, lang, orderId, source
       })
     : "";
   const rows = [];
+  if (o.receipt_file_id) {
+    rows.push([{ text: t(lang, "admin_view_receipt_btn"), callback_data: `adm:orp:${o.id}` }]);
+  }
   if (isArchived) {
     if (o.status === "paid") {
       rows.push([
@@ -1378,6 +1391,36 @@ async function showVpnPriceManagement(env, settings, chatId, lang, sourceMsg = n
   return renderView(env, chatId, sourceMsg, t(lang, "price_vpn_title"), kb(rows));
 }
 
+async function showAdminTestimonials(env, chatId, lang, page = 0, sourceMsg = null) {
+  const pageSize = 8;
+  const total = await countTestimonials(env);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const items = await listTestimonials(env, { limit: pageSize, offset: safePage * pageSize });
+  const rows = [[{ text: t(lang, "testimonial_add_btn"), callback_data: "adm:reviews:add" }]];
+  for (const item of items) {
+    rows.push([{
+      text: `#${item.id} — ${truncate(item.caption || t(lang, "testimonials_menu_btn"), 48)}`,
+      callback_data: `adm:review:${item.id}`,
+    }]);
+  }
+  const nav = paginationRow(safePage, totalPages, "adm:reviews:p:");
+  if (nav) rows.push(nav);
+  rows.push([{ text: t(lang, "back"), callback_data: "menu:admin" }]);
+  const body = total ? t(lang, "testimonials_admin_title", { total }) : t(lang, "testimonials_admin_empty");
+  return renderView(env, chatId, sourceMsg, body, kb(rows));
+}
+
+async function showAdminTestimonial(env, chatId, lang, id, sourceMsg = null) {
+  const item = await getTestimonial(env, id);
+  if (!item) return showAdminTestimonials(env, chatId, lang, 0, sourceMsg);
+  const caption = `${t(lang, "testimonials_gallery_title")}\n#${item.id}${item.caption ? `\n\n${esc(item.caption)}` : ""}`;
+  return renderPhotoView(env, chatId, sourceMsg, item.photo_file_id, caption, caption, kb([
+    [{ text: t(lang, "testimonial_delete_btn"), callback_data: `adm:reviewdel:${item.id}` }],
+    [{ text: t(lang, "back"), callback_data: "adm:reviews" }],
+  ]));
+}
+
 // ---------------- Admin Callback Router ----------------
 
 export async function handleAdminCallback(env, settings, cb, lang, data, answerCb) {
@@ -1405,6 +1448,44 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
     await answerCb();
     return showVpnPriceManagement(env, settings, chatId, lang, sourceMsg);
   }
+  if (data === "adm:reviews") {
+    await clearState(env, from.id);
+    await answerCb();
+    return showAdminTestimonials(env, chatId, lang, 0, sourceMsg);
+  }
+  if (data.startsWith("adm:reviews:p:")) {
+    await answerCb();
+    return showAdminTestimonials(env, chatId, lang, parsePage(data.slice("adm:reviews:p:".length)), sourceMsg);
+  }
+  if (data === "adm:reviews:add") {
+    await setState(env, from.id, "add_testimonial", 0, {});
+    await answerCb();
+    return renderView(env, chatId, sourceMsg, t(lang, "testimonial_upload_prompt"), kb([
+      [{ text: t(lang, "cancel"), callback_data: "adm:reviews" }],
+    ]));
+  }
+  if (data.startsWith("adm:reviewdel:")) {
+    const id = parsePositiveId(data.slice("adm:reviewdel:".length));
+    const item = id ? await getTestimonial(env, id) : null;
+    await answerCb();
+    if (!item) return showAdminTestimonials(env, chatId, lang, 0, sourceMsg);
+    return renderView(env, chatId, sourceMsg, t(lang, "testimonial_delete_confirm"), kb([
+      [{ text: t(lang, "yes_confirm"), callback_data: `adm:reviewdelc:${id}` }],
+      [{ text: t(lang, "back"), callback_data: `adm:review:${id}` }],
+    ]));
+  }
+  if (data.startsWith("adm:reviewdelc:")) {
+    const id = parsePositiveId(data.slice("adm:reviewdelc:".length));
+    const deleted = id ? await deleteTestimonial(env, id) : false;
+    await answerCb(t(lang, deleted ? "testimonial_deleted" : "testimonial_not_found"));
+    return showAdminTestimonials(env, chatId, lang, 0, sourceMsg);
+  }
+  if (data.startsWith("adm:review:")) {
+    const id = parsePositiveId(data.slice("adm:review:".length));
+    await answerCb();
+    return id ? showAdminTestimonial(env, chatId, lang, id, sourceMsg) : showAdminTestimonials(env, chatId, lang, 0, sourceMsg);
+  }
+
   if (data.startsWith("adm:pricevpn:")) {
     const key = data.slice("adm:pricevpn:".length);
     const pricing = await loadVpnPricing(env);
@@ -1753,6 +1834,37 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
     await answerCb();
     const parts = data.split(":");
     return showAdminOrders(env, settings, chatId, lang, parts[2] || "a", parsePage(parts[3]), sourceMsg);
+  }
+
+  if (data.startsWith("adm:orp:")) {
+    const id = parsePositiveId(data.slice("adm:orp:".length));
+    const order = id ? await getOrder(env, id) : null;
+    await answerCb();
+    if (!order?.receipt_file_id) {
+      return renderView(env, chatId, sourceMsg, t(lang, "order_receipt_unavailable"), kb([[{ text: t(lang, "back"), callback_data: `adm:o:${id || 0}` }]]));
+    }
+    const receiptText = order.receipt_text
+      ? t(lang, "order_receipt_text_admin", { text: esc(truncate(order.receipt_text, 200)) })
+      : "";
+    const caption = t(lang, "order_receipt_admin", {
+      id: order.id,
+      customer: userLink(order.user_id, order.first_name, order.username),
+      user_id: order.user_id,
+      product: esc(productName(order, lang)),
+      price: fmtPrice(order.total_price),
+      currency: esc(currencyLabel(settings, lang)),
+      receipt_text: receiptText,
+    });
+    const rows = [];
+    if (order.status === "pending") {
+      rows.push([{ text: t(lang, "btn_approve_and_deliver"), callback_data: `adm:opayd:${order.id}` }]);
+      rows.push([
+        { text: t(lang, "btn_approve_order"), callback_data: `adm:opay:${order.id}` },
+        { text: t(lang, "btn_cancel_order"), callback_data: `adm:ocan:${order.id}` },
+      ]);
+    }
+    rows.push([{ text: t(lang, "view_order_btn", { id: order.id }), callback_data: `adm:o:${order.id}` }]);
+    return sendPhoto(env, chatId, order.receipt_file_id, caption, kb(rows));
   }
 
   if (data.startsWith("adm:o:")) {
@@ -2314,6 +2426,7 @@ export async function handleAdminStateMessage(env, settings, msg, lang) {
     "cat_edit",
     "edit_setting",
     "edit_vpn_price",
+    "add_testimonial",
     "user_search",
     "wallet_adjust",
     "admin_deliver",
@@ -2353,6 +2466,26 @@ export async function handleAdminStateMessage(env, settings, msg, lang) {
     await clearState(env, from.id);
     const counters = await getAdminCounters(env);
     await sendMessage(env, chatId, t(lang, "cancelled"), adminMenuKeyboard(lang, counters));
+    return true;
+  }
+
+  if (stateRow.state === "add_testimonial") {
+    if (!photoFileId) {
+      await sendMessage(env, chatId, t(lang, "testimonial_photo_required"), kb([
+        [{ text: t(lang, "cancel"), callback_data: "adm:reviews" }],
+      ]));
+      return true;
+    }
+    const id = await createTestimonial(env, {
+      photoFileId,
+      caption: String(msg.caption || "").trim(),
+      createdBy: from.id,
+    });
+    await clearState(env, from.id);
+    await sendMessage(env, chatId, t(lang, id ? "testimonial_saved" : "testimonial_not_found"), kb([
+      [{ text: t(lang, "admin_testimonials_btn"), callback_data: "adm:reviews" }],
+      [{ text: t(lang, "back"), callback_data: "menu:admin" }],
+    ]));
     return true;
   }
 

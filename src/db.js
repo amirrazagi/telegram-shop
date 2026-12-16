@@ -100,6 +100,7 @@ const REQUIRED_TABLES = [
   "archive_batches",
   "user_state",
   "settings",
+  "testimonials",
 ];
 
 export const MAX_ORDER_QTY = 9999;
@@ -137,6 +138,8 @@ const ORDER_V2_COLUMNS = [
   ["refunded", "INTEGER NOT NULL DEFAULT 0"],
   ["delivery_count", "INTEGER NOT NULL DEFAULT 0"],
   ["delivered_at", "TEXT"],
+  ["receipt_file_id", "TEXT NOT NULL DEFAULT ''"],
+  ["receipt_text", "TEXT NOT NULL DEFAULT ''"],
   ["is_archived", "INTEGER NOT NULL DEFAULT 0"],
   ["archive_batch_id", "INTEGER"],
   ["archived_at", "TEXT"],
@@ -172,6 +175,14 @@ export async function ensureSchema(env) {
   if (migratingDbs.has(db)) return migratingDbs.get(db);
 
   const task = (async () => {
+    await db.prepare(`CREATE TABLE IF NOT EXISTS testimonials (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      photo_file_id TEXT NOT NULL,
+      caption TEXT NOT NULL DEFAULT '',
+      created_by INTEGER,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`).run();
+
     const [tablesRes, userColsRes, prodColsRes, orderColsRes, topupColsRes, vpnTestColsRes, vpnServerColsRes] = await Promise.all([
       db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all(),
       db.prepare("PRAGMA table_info(users)").all().catch(() => ({ results: [] })),
@@ -1621,6 +1632,15 @@ export async function getOrder(env, orderId) {
     .first();
 }
 
+export async function attachOrderReceipt(env, { orderId, userId, fileId = "", receiptText = "" }) {
+  if (!env.DB || !orderId || !userId || (!fileId && !receiptText)) return false;
+  const result = await env.DB.prepare(
+    `UPDATE orders SET receipt_file_id = ?, receipt_text = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE id = ? AND user_id = ? AND status = 'pending' AND payment_method = 'manual' AND is_archived = 0`
+  ).bind(String(fileId || ""), String(receiptText || "").slice(0, 1000), orderId, userId).run();
+  return Number(result?.meta?.changes || 0) === 1;
+}
+
 export async function listUserOrders(env, userId, { limit = 5, offset = 0 } = {}) {
   if (!env.DB) return [];
   const { results } = await env.DB.prepare(
@@ -2735,6 +2755,41 @@ export async function placeVpnOrder(env, {
 
   return { ok: true, orderId, server, gb, days, months: unlimited ? months : 0, users: unlimited ? users : 0,
     totalPrice, paymentMethod: method, status, balanceAfter };
+}
+
+// ---------------- Customer testimonials ----------------
+
+export async function createTestimonial(env, { photoFileId, caption = "", createdBy = null }) {
+  if (!env?.DB || !photoFileId) return null;
+  const result = await env.DB.prepare(
+    "INSERT INTO testimonials (photo_file_id, caption, created_by) VALUES (?, ?, ?)"
+  ).bind(String(photoFileId), String(caption || "").slice(0, 900), createdBy).run();
+  return Number(result?.meta?.last_row_id) || null;
+}
+
+export async function countTestimonials(env) {
+  if (!env?.DB) return 0;
+  const row = await env.DB.prepare("SELECT COUNT(*) AS count FROM testimonials").first();
+  return Number(row?.count || 0);
+}
+
+export async function listTestimonials(env, { limit = 10, offset = 0 } = {}) {
+  if (!env?.DB) return [];
+  const { results = [] } = await env.DB.prepare(
+    "SELECT id, photo_file_id, caption, created_by, created_at FROM testimonials ORDER BY id DESC LIMIT ? OFFSET ?"
+  ).bind(limit, offset).all();
+  return results;
+}
+
+export async function getTestimonial(env, id) {
+  if (!env?.DB || !id) return null;
+  return env.DB.prepare("SELECT * FROM testimonials WHERE id = ?").bind(id).first();
+}
+
+export async function deleteTestimonial(env, id) {
+  if (!env?.DB || !id) return false;
+  const result = await env.DB.prepare("DELETE FROM testimonials WHERE id = ?").bind(id).run();
+  return Number(result?.meta?.changes || 0) === 1;
 }
 
 // ---------------- Multi-step state ----------------
