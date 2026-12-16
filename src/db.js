@@ -3,12 +3,61 @@
 import { normalizeLang } from "./i18n.js";
 import { buildDefaultSettings } from "./settings-schema.js";
 import { iranDateKey, normalizeUsername, parseStrictInt } from "./utils.js";
-import { isUnlimitedVpnServer, volumeRetailPriceForServer, vpnUnlimitedPlanPrice } from "./vpn-pricing.js";
+import { isUnlimitedVpnServer, VPN_PRICE_DEFAULTS, volumePriceProfileForServer, volumeRetailPriceForServer, vpnUnlimitedPlanPrice } from "./vpn-pricing.js";
 
 // ---------------- Automatic Idempotent Schema Migration ----------------
 
 const migratedDbs = new WeakSet();
 const migratingDbs = new WeakMap();
+
+async function loadVpnPricingFromDb(db) {
+  const values = { ...VPN_PRICE_DEFAULTS };
+  if (db) {
+    const { results = [] } = await db.prepare("SELECT key, value FROM settings WHERE key LIKE 'vpn_price_%'").all().catch(() => ({ results: [] }));
+    for (const row of results) {
+      const key = String(row.key || "").replace(/^vpn_price_/, "");
+      const value = Number(row.value);
+      if (Object.hasOwn(values, key) && Number.isSafeInteger(value) && value >= 0) values[key] = value;
+    }
+  }
+  const economy = { 1: {}, 2: {}, 3: {} };
+  for (let months = 1; months <= 3; months++) {
+    for (let users = 1; users <= 3; users++) economy[months][users] = values[`economy_${months}_${users}`];
+  }
+  return {
+    economy,
+    tunnel: { 1: values.tunnel_1, 2: values.tunnel_2, 3: values.tunnel_3 },
+    volume: {
+      economy: values.volume_economy,
+      wireguard: values.volume_wireguard,
+      fullTunnel: values.volume_fullTunnel,
+      national: values.volume_national,
+    },
+  };
+}
+
+export async function loadVpnPricing(env) {
+  return loadVpnPricingFromDb(env?.DB || null);
+}
+
+export async function saveVpnPrice(env, priceKey, value) {
+  if (!env?.DB || !Object.hasOwn(VPN_PRICE_DEFAULTS, priceKey) || !Number.isSafeInteger(value) || value < 0) return false;
+  await env.DB.prepare(
+    `INSERT INTO settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).bind(`vpn_price_${priceKey}`, String(value)).run();
+
+  if (priceKey.startsWith("volume_")) {
+    const profile = priceKey.slice("volume_".length);
+    const { results = [] } = await env.DB.prepare("SELECT id, name_fa, name_en, server_type FROM vpn_servers WHERE server_type = 'volume'").all();
+    for (const server of results) {
+      if (volumePriceProfileForServer(server) !== profile) continue;
+      await env.DB.prepare("UPDATE vpn_servers SET price_per_gb = ?, price_per_day = 0 WHERE id = ?")
+        .bind(value, server.id).run();
+    }
+  }
+  return true;
+}
 
 async function ensureDefaultEconomyServer(db) {
   const seeded = await db.prepare("SELECT value FROM settings WHERE key = 'vpn_economy_default_seeded'").first();
@@ -27,8 +76,9 @@ async function applyMrcPanelVolumePrices(db) {
   const seeded = await db.prepare("SELECT value FROM settings WHERE key = 'vpn_mrc_volume_prices_applied'").first();
   if (seeded) return;
   const { results = [] } = await db.prepare("SELECT id, name_fa, name_en, server_type FROM vpn_servers WHERE server_type = 'volume'").all();
+  const pricing = await loadVpnPricingFromDb(db);
   for (const server of results) {
-    const retailPrice = volumeRetailPriceForServer(server);
+    const retailPrice = volumeRetailPriceForServer(server, pricing.volume);
     if (retailPrice === null) continue;
     await db.prepare("UPDATE vpn_servers SET price_per_gb = ?, price_per_day = 0 WHERE id = ?")
       .bind(retailPrice, server.id)
@@ -2254,7 +2304,8 @@ export async function createVpnServer(env, data) {
   const nameFa = String(data.name_fa || "").trim() || `سرور ${order}`;
   const nameEn = String(data.name_en || data.name_fa || "").trim() || `Server ${order}`;
   const serverType = ["unlimited", "tunnel"].includes(data.server_type) ? data.server_type : "volume";
-  const retailPrice = volumeRetailPriceForServer({ server_type: serverType, name_fa: nameFa, name_en: nameEn });
+  const pricing = await loadVpnPricingFromDb(env.DB);
+  const retailPrice = volumeRetailPriceForServer({ server_type: serverType, name_fa: nameFa, name_en: nameEn }, pricing.volume);
   const { meta } = await env.DB.prepare(
     `INSERT INTO vpn_servers
        (name_fa, name_en, flag, description_fa, description_en, server_type, price_per_user_month, price_per_gb, price_per_day, base_price, min_gb, max_gb, min_days, max_days, sort_order, is_active)
@@ -2288,7 +2339,8 @@ export async function updateVpnServerField(env, serverId, field, value) {
     .bind(value, serverId)
     .run();
   if (meta?.changes && current?.server_type === "volume") {
-    const retailPrice = volumeRetailPriceForServer({ ...current, [field]: value });
+    const pricing = await loadVpnPricingFromDb(env.DB);
+    const retailPrice = volumeRetailPriceForServer({ ...current, [field]: value }, pricing.volume);
     if (retailPrice !== null) {
       await env.DB.prepare("UPDATE vpn_servers SET price_per_gb = ?, price_per_day = 0 WHERE id = ?")
         .bind(retailPrice, serverId)
@@ -2603,7 +2655,7 @@ export async function placeVpnOrder(env, {
       return { ok: false, reason: "invalid_users" };
     }
     if (gb !== 0 || days !== 0) return { ok: false, reason: "invalid_plan" };
-    totalPrice = vpnUnlimitedPlanPrice(server, months, users);
+    totalPrice = vpnUnlimitedPlanPrice(server, months, users, await loadVpnPricingFromDb(env.DB));
   } else {
     if (!Number.isInteger(gb) || gb < minGb || gb > maxGb) {
       return { ok: false, reason: "invalid_gb", minGb, maxGb };

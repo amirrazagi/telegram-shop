@@ -65,6 +65,7 @@ export function backKeyboard(lang, target = "menu:main") {
 export function adminMenuKeyboard(lang, counters = { pendingOrders: 0, pendingTopups: 0 }) {
   return kb([
     [{ text: t(lang, "admin_stats"), callback_data: "adm:stats" }],
+    [{ text: t(lang, "admin_price_management_btn"), callback_data: "adm:prices" }],
     [{ text: t(lang, "admin_vpn_btn"), callback_data: "adm:vpn:0" }],
     [
       { text: t(lang, "vpn_add_volume_server_btn"), callback_data: "adm:vpna:v" },

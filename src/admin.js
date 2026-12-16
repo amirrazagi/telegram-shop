@@ -48,6 +48,8 @@ import {
   listTopupRequests,
   listUsers,
   listWalletTransactions,
+  loadVpnPricing,
+  saveVpnPrice,
   recordOrderDelivery,
   restoreArchiveBatch,
   reviewTopupRequest,
@@ -1348,6 +1350,34 @@ async function runBroadcastBatch(env, settings, chatId, adminId, lang, sourceMsg
   return renderView(env, chatId, sourceMsg, t(lang, "broadcast_done", { ok, fail, blocked }), adminMenuKeyboard(lang, counters));
 }
 
+async function showPriceManagement(env, chatId, lang, sourceMsg = null) {
+  return renderView(env, chatId, sourceMsg, t(lang, "price_management_title"), kb([
+    [{ text: t(lang, "price_products_btn"), callback_data: "adm:prods:0" }],
+    [{ text: t(lang, "price_vpn_btn"), callback_data: "adm:prices:vpn" }],
+    [{ text: t(lang, "back"), callback_data: "menu:admin" }],
+  ]));
+}
+
+async function showVpnPriceManagement(env, settings, chatId, lang, sourceMsg = null) {
+  const pricing = await loadVpnPricing(env);
+  const items = [];
+  for (const profile of ["economy", "wireguard", "fullTunnel", "national"]) {
+    const key = `volume_${profile}`;
+    items.push([key, pricing.volume[profile]]);
+  }
+  for (let months = 1; months <= 3; months++) {
+    for (let users = 1; users <= 3; users++) items.push([`economy_${months}_${users}`, pricing.economy[months][users]]);
+  }
+  for (let months = 1; months <= 3; months++) items.push([`tunnel_${months}`, pricing.tunnel[months]]);
+  const rows = items.map(([key, price]) => [{
+    text: t(lang, "price_vpn_item", { label: t(lang, `price_label_${key}`), price: `${fmtPrice(price)} ${currencyLabel(settings, lang)}` }),
+    callback_data: `adm:pricevpn:${key}`,
+  }]);
+  rows.push([{ text: t(lang, "price_vpn_servers_btn"), callback_data: "adm:vpn:0" }]);
+  rows.push([{ text: t(lang, "back"), callback_data: "adm:prices" }]);
+  return renderView(env, chatId, sourceMsg, t(lang, "price_vpn_title"), kb(rows));
+}
+
 // ---------------- Admin Callback Router ----------------
 
 export async function handleAdminCallback(env, settings, cb, lang, data, answerCb) {
@@ -1363,6 +1393,34 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
   if (data === "menu:admin") {
     await answerCb();
     return showAdminPanel(env, settings, chatId, lang, sourceMsg);
+  }
+
+  if (data === "adm:prices") {
+    await clearState(env, from.id);
+    await answerCb();
+    return showPriceManagement(env, chatId, lang, sourceMsg);
+  }
+  if (data === "adm:prices:vpn") {
+    await clearState(env, from.id);
+    await answerCb();
+    return showVpnPriceManagement(env, settings, chatId, lang, sourceMsg);
+  }
+  if (data.startsWith("adm:pricevpn:")) {
+    const key = data.slice("adm:pricevpn:".length);
+    const pricing = await loadVpnPricing(env);
+    const validKey = key.startsWith("volume_")
+      ? Object.hasOwn(pricing.volume, key.slice(7))
+      : key.startsWith("tunnel_") ? ["1", "2", "3"].includes(key.slice(7))
+        : /^economy_[1-3]_[1-3]$/.test(key);
+    if (!validKey) {
+      await answerCb();
+      return showVpnPriceManagement(env, settings, chatId, lang, sourceMsg);
+    }
+    await setState(env, from.id, "edit_vpn_price", 0, { key });
+    await answerCb();
+    return renderView(env, chatId, sourceMsg,
+      t(lang, "price_vpn_prompt", { label: t(lang, `price_label_${key}`) }),
+      kb([[{ text: t(lang, "cancel"), callback_data: "adm:prices:vpn" }]]));
   }
 
   if (data === "adm:stats") {
@@ -2255,6 +2313,7 @@ export async function handleAdminStateMessage(env, settings, msg, lang) {
     "cat_add",
     "cat_edit",
     "edit_setting",
+    "edit_vpn_price",
     "user_search",
     "wallet_adjust",
     "admin_deliver",
@@ -2265,6 +2324,30 @@ export async function handleAdminStateMessage(env, settings, msg, lang) {
 
   const text = (msg.text || "").trim();
   const photoFileId = extractPhotoFileId(msg);
+
+  if (stateRow.state === "edit_vpn_price") {
+    if (parseCommand(text)?.cmd === "/cancel") {
+      await clearState(env, from.id);
+      await showVpnPriceManagement(env, settings, chatId, lang);
+      return true;
+    }
+    const price = parseStrictInt(text, { min: 0, max: 1_000_000_000_000 });
+    if (price === null) {
+      await sendMessage(env, chatId, t(lang, "invalid_number"));
+      return true;
+    }
+    const key = stateRow.data?.key;
+    const saved = await saveVpnPrice(env, key, price);
+    if (!saved) {
+      await clearState(env, from.id);
+      await sendMessage(env, chatId, t(lang, "unknown_action"));
+      return true;
+    }
+    await clearState(env, from.id);
+    await sendMessage(env, chatId, t(lang, "price_saved", { label: t(lang, `price_label_${key}`) }));
+    await showVpnPriceManagement(env, settings, chatId, lang);
+    return true;
+  }
 
   if (parseCommand(text)?.cmd === "/cancel") {
     await clearState(env, from.id);
