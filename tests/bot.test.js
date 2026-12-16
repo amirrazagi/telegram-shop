@@ -10,6 +10,7 @@ import { SETTINGS_DEF } from "../src/settings-schema.js";
 import { BROADCAST_BATCH_SIZE } from "../src/admin.js";
 import { claimVpnTestLink, countProducts, getFullStats, listProducts, placeVpnOrder } from "../src/db.js";
 import { iranDateKey, isValidImageRef, parseStrictInt, timingSafeEqual } from "../src/utils.js";
+import { vpnUnlimitedPlanPrice } from "../src/vpn-pricing.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SCHEMA_SQL = fs.readFileSync(path.join(ROOT, "schema.sql"), "utf8");
@@ -1468,7 +1469,6 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     await handleCallback(h.env, makeCb(admin, "adm:vpna:u"));
     await handleMessage(h.env, makeMsg(admin, "سرور نامحدود"));
     await handleMessage(h.env, makeMsg(admin, "Unlimited Economy"));
-    await handleMessage(h.env, makeMsg(admin, "5000"));
 
     await handleCallback(h.env, makeCb(admin, "adm:vpna:t"));
     await handleMessage(h.env, makeMsg(admin, "ویژه تانل"));
@@ -1478,9 +1478,25 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     assert.deepEqual(servers.map((s) => s.server_type), ["volume", "unlimited", "tunnel"]);
     assert.equal(servers[0].price_per_gb, 2000);
     assert.equal(servers[0].price_per_day, 500);
-    assert.equal(servers[1].price_per_user_month, 5000);
-    // Legacy base-price data cannot alter the exact unlimited plan formula.
-    await h.DB.prepare("UPDATE vpn_servers SET base_price = 1234 WHERE id = ?").bind(servers[1].id).run();
+    assert.equal(servers[1].price_per_user_month, 0);
+    for (const [months, prices] of Object.entries({
+      1: [100000, 140000, 175000],
+      2: [200000, 245000, 285000],
+      3: [255000, 310000, 370000],
+    })) {
+      prices.forEach((price, index) => assert.equal(vpnUnlimitedPlanPrice(servers[1], Number(months), index + 1), price));
+    }
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, "menu:vpn"));
+    const vpnButtons = h.calls.find((c) => c.method === "editMessageText").body.reply_markup.inline_keyboard.flat();
+    for (const server of servers) {
+      const button = vpnButtons.find((b) => b.callback_data === `vpn:s:${server.id}`);
+      assert.equal(button.text, server.name_fa, "purchase buttons should show only the admin-entered name");
+    }
+
+    // Legacy custom prices/base fees do not affect the fixed economy plan matrix.
+    await h.DB.prepare("UPDATE vpn_servers SET base_price = 1234, price_per_user_month = 5000 WHERE id = ?").bind(servers[1].id).run();
 
     // Volume purchase combines the selected data amount and days at the two admin-set rates.
     const volumeId = servers[0].id;
@@ -1498,7 +1514,7 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     assert.equal(volumeOrder.vpn_gb, 5);
     assert.equal(volumeOrder.duration_days, 3);
 
-    // Unlimited orders select 1/2/3 months and 1/2/3 users; price = monthly rate × months × users.
+    // Economy plans select 1/2/3 months and 1/2/3 users with the fixed nine-price matrix.
     const unlimitedId = servers[1].id;
     await handleCallback(h.env, makeCb(buyer, `vpn:s:${unlimitedId}`));
     h.clearCalls();
@@ -1513,7 +1529,8 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     await handleCallback(h.env, makeCb(buyer, `vpn:ucfm:${unlimitedId}:2:3`));
     const confirm = h.calls.find((c) => c.method === "editMessageText").body;
     assert.match(confirm.text, /نامحدود/);
-    assert.match(confirm.text, /30,000/);
+    assert.match(confirm.text, /285,000/);
+    assert.doesNotMatch(confirm.text, /<b>5,000 تومان/);
     assert.doesNotMatch(confirm.text, /1,234/);
     const payBtn = confirm.reply_markup.inline_keyboard.flat().find((b) => b.callback_data.startsWith(`vpnub:${unlimitedId}:2:3:m:`));
     assert.ok(payBtn);
@@ -1523,7 +1540,7 @@ test("27. Remove test-server UI; add separate volume/unlimited VPN flows and unr
     assert.equal(priorOrder.duration_days, 0);
     assert.equal(priorOrder.vpn_months, 2);
     assert.equal(priorOrder.vpn_users, 3);
-    assert.equal(priorOrder.total_price, 30000);
+    assert.equal(priorOrder.total_price, 285000);
     h.clearCalls();
     await handleCallback(h.env, makeCb(buyer, "menu:orders"));
     const myOrders = h.calls.find((c) => c.method === "editMessageText").body.text;

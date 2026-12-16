@@ -578,6 +578,11 @@ export const texts = {
     vpn_tunnel_price_range: "پلن تک‌کاربره {one} تا {three} {currency}",
     vpn_pick_tunnel_months_title: "🚇 <b>نامحدود ویژه تانل</b>\n\n🔐 سرور: <b>{server}</b>\n👤 همه پلن‌ها تک‌کاربره هستند. مدت را انتخاب کنید:\n۱ ماه: <b>{one} {currency}</b>\n۲ ماه: <b>{two} {currency}</b>\n۳ ماه: <b>{three} {currency}</b>",
     vpn_tunnel_plan_total: "💰 قیمت پلن تک‌کاربره {months} ماهه: <b>{price} {currency}</b>",
+    vpn_economy_tariff_title: "💰 تعرفهٔ نامحدود اقتصادی ({currency}):",
+    vpn_economy_tariff_month_line: "{months}: ۱ کاربر {one} • ۲ کاربر {two} • ۳ کاربر {three}",
+    vpn_economy_price_range: "پلن اقتصادی {min} تا {max} {currency}",
+    vpn_pick_economy_months_title: "♾ <b>نامحدود اقتصادی</b>\n\n🔐 سرور: <b>{server}</b>\nمدت اشتراک را انتخاب کنید. تعرفه‌ها ({currency}):\n{tariffs}",
+    vpn_economy_plan_total: "💰 پلن اقتصادی {months} ماهه برای {users} کاربر: <b>{price} {currency}</b>",
     vpn_month_unit: "{months} ماه",
     vpn_users_unit: "{users} کاربر",
     vpn_user_month_unit: "کاربر/ماه",
@@ -660,7 +665,7 @@ export const texts = {
       "🇬🇧 نام انگلیسی: <b>{name_en}</b>\n" +
       "💎 قیمت هر گیگ: <b>{price_gb} {currency}</b>\n" +
       "📅 هزینه هر روز (حجمی): <b>{price_day} {currency}</b>\n" +
-      "💰 نرخ نامحدود اقتصادی / تعرفه ویژه تانل: <b>{price_user_month}</b>\n" +
+      "💰 تعرفهٔ پلن‌های نامحدود: <b>{price_user_month}</b>\n" +
       "🏷 هزینه پایه: <b>{base_price} {currency}</b>\n" +
       "📊 بازه حجم: <b>{min_gb} تا {max_gb} گیگ</b>\n" +
       "⏱ بازه مدت: <b>{min_days} تا {max_days} روز</b>\n" +
@@ -1313,6 +1318,11 @@ export const texts = {
     vpn_tunnel_price_range: "Single-user plans {one}–{three} {currency}",
     vpn_pick_tunnel_months_title: "🚇 <b>Special Tunnel Unlimited</b>\n\n🔐 Server: <b>{server}</b>\n👤 All plans are for one user. Choose a duration:\n1 month: <b>{one} {currency}</b>\n2 months: <b>{two} {currency}</b>\n3 months: <b>{three} {currency}</b>",
     vpn_tunnel_plan_total: "💰 {months}-month single-user plan: <b>{price} {currency}</b>",
+    vpn_economy_tariff_title: "💰 Unlimited economy tariffs ({currency}):",
+    vpn_economy_tariff_month_line: "{months}: 1 user {one} • 2 users {two} • 3 users {three}",
+    vpn_economy_price_range: "Economy plans {min}–{max} {currency}",
+    vpn_pick_economy_months_title: "♾ <b>Unlimited Economy</b>\n\n🔐 Server: <b>{server}</b>\nChoose a subscription duration. Prices ({currency}):\n{tariffs}",
+    vpn_economy_plan_total: "💰 {months}-month economy plan for {users} user(s): <b>{price} {currency}</b>",
     vpn_month_unit: "{months} month(s)",
     vpn_users_unit: "{users} user(s)",
     vpn_user_month_unit: "user/month",
@@ -1395,7 +1405,7 @@ export const texts = {
       "🇬🇧 Name (EN): <b>{name_en}</b>\n" +
       "💎 Price/GB: <b>{price_gb} {currency}</b>\n" +
       "📅 Price/Day (volume): <b>{price_day} {currency}</b>\n" +
-      "💰 Economy rate / tunnel tariffs: <b>{price_user_month}</b>\n" +
+      "💰 Unlimited plan tariffs: <b>{price_user_month}</b>\n" +
       "🏷 Base Fee: <b>{base_price} {currency}</b>\n" +
       "📊 Volume range: <b>{min_gb}–{max_gb} GB</b>\n" +
       "⏱ Duration range: <b>{min_days}–{max_days} days</b>\n" +
