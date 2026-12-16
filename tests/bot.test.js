@@ -1819,3 +1819,34 @@ test("Admin price hub lets admins edit VPN tariffs from one organized panel", as
     h.restore();
   }
 });
+
+test("Card-transfer checkout shows destination and native copy buttons for shop and VPN orders", async () => {
+  const h = createHarness();
+  try {
+    const buyer = { id: 516, first_name: "Buyer", language_code: "fa" };
+    await handleMessage(h.env, makeMsg(buyer, "/start"));
+    await h.DB.prepare("UPDATE settings SET value = ? WHERE key = 'payment_card'").bind("6037-0000-0000-1234").run();
+    await h.DB.prepare("UPDATE settings SET value = ? WHERE key = 'payment_card_holder'").bind("Test Holder").run();
+
+    await handleCallback(h.env, makeCb(buyer, "cfm:1:1:m:cardshop1"));
+    let view = h.calls.filter((call) => call.method === "editMessageText").at(-1).body;
+    assert.match(view.text, /6037-0000-0000-1234/);
+    assert.match(view.text, /Test Holder/);
+    const shopOrder = await h.DB.prepare("SELECT total_price FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(buyer.id).first();
+    let buttons = view.reply_markup.inline_keyboard.flat();
+    assert.ok(buttons.some((button) => button.copy_text?.text === String(shopOrder.total_price)));
+    assert.ok(buttons.some((button) => button.copy_text?.text === "6037-0000-0000-1234"));
+
+    const serverId = await createVpnServer(h.env, { name_fa: "سرور نامحدود خرید", name_en: "Unlimited purchase", server_type: "unlimited" });
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(buyer, `vpnub:${serverId}:1:1:m:cardvpn1`));
+    view = h.calls.filter((call) => call.method === "editMessageText").at(-1).body;
+    assert.match(view.text, /6037-0000-0000-1234/);
+    const vpnOrder = await h.DB.prepare("SELECT total_price FROM orders WHERE user_id = ? AND vpn_server_id = ?").bind(buyer.id, serverId).first();
+    buttons = view.reply_markup.inline_keyboard.flat();
+    assert.ok(buttons.some((button) => button.copy_text?.text === String(vpnOrder.total_price)));
+    assert.ok(buttons.some((button) => button.copy_text?.text === "6037-0000-0000-1234"));
+  } finally {
+    h.restore();
+  }
+});

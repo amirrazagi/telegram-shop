@@ -2,6 +2,7 @@
 // Legacy test-link records remain in D1 for safety, but no test-server section or claim action is exposed.
 
 import { t } from "./i18n.js";
+import { cardTransferDetails } from "./card-payment.js";
 import {
   VPN_MAX_DAYS,
   VPN_MAX_GB,
@@ -457,6 +458,7 @@ async function handleVpnBuyConfirm(
   const label = result.months > 0
     ? `${vpnServerTitle(result.server, lang)} (${t(lang, "vpn_month_users_line", { months: t(lang, "vpn_month_unit", { months: result.months }), users: result.users })})`
     : `${vpnServerTitle(result.server, lang)} (${result.gb} GB • ${t(lang, "duration_days_unit", { days: result.days })})`;
+  const paymentInfo = paymentMethod === "wallet" ? null : cardTransferDetails(settings, lang, result.totalPrice);
   const userMsg =
     paymentMethod === "wallet"
       ? t(lang, "order_created_wallet", {
@@ -471,20 +473,15 @@ async function handleVpnBuyConfirm(
           id: result.orderId,
           product: esc(label),
           qty: 1,
-          price: fmtPrice(result.totalPrice),
-          currency: cur,
+          payment_details: paymentInfo.details,
         });
+  const userRows = [
+    ...(paymentInfo?.copyButtons || []),
+    [{ text: t(lang, "my_orders"), callback_data: "menu:orders" }],
+    [{ text: t(lang, "main_menu_btn"), callback_data: "menu:main" }],
+  ];
 
-  await renderView(
-    env,
-    chatId,
-    sourceMsg,
-    userMsg,
-    kb([
-      [{ text: t(lang, "my_orders"), callback_data: "menu:orders" }],
-      [{ text: t(lang, "main_menu_btn"), callback_data: "menu:main" }],
-    ])
-  );
+  await renderView(env, chatId, sourceMsg, userMsg, kb(userRows));
 
   if (result.status === "paid") {
     const comm = await awardReferralCommission(env, settings, result.orderId);
