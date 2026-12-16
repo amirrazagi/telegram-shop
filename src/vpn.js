@@ -27,6 +27,7 @@ import {
   listVpnServers,
   listVpnTestLinks,
   loadSettings,
+  loadVpnPricing,
   placeVpnOrder,
   setSetting,
   setState,
@@ -51,7 +52,7 @@ import {
   userLink,
 } from "./utils.js";
 import { payMethodLabel, sendReferralCommissionNotification, statusLabel } from "./views.js";
-import { ECONOMY_PLAN_PRICES, isTunnelVpnServer, isUnlimitedVpnServer, TUNNEL_PLAN_PRICES, volumeRetailPriceForServer, vpnUnlimitedPlanPrice } from "./vpn-pricing.js";
+import { ECONOMY_PLAN_PRICES, isTunnelVpnServer, isUnlimitedVpnServer, volumeRetailPriceForServer, vpnUnlimitedPlanPrice } from "./vpn-pricing.js";
 
 const GB_PRESETS = [1, 5, 10, 20, 30, 50, 100, 150, 200, 300, 500, 1000];
 const DAY_PRESETS = [1, 3, 7, 10, 14, 15, 20, 30];
@@ -91,12 +92,12 @@ function serverBounds(s) {
   return { minGb, maxGb, minDays, maxDays };
 }
 
-function economyTariffLines(lang) {
+function economyTariffLines(lang, pricing = null) {
   return [1, 2, 3].map((months) => t(lang, "vpn_economy_tariff_month_line", {
     months: t(lang, "vpn_month_unit", { months }),
-    one: fmtPrice(ECONOMY_PLAN_PRICES[months][1]),
-    two: fmtPrice(ECONOMY_PLAN_PRICES[months][2]),
-    three: fmtPrice(ECONOMY_PLAN_PRICES[months][3]),
+    one: fmtPrice(pricing?.economy?.[months]?.[1] ?? ECONOMY_PLAN_PRICES[months][1]),
+    two: fmtPrice(pricing?.economy?.[months]?.[2] ?? ECONOMY_PLAN_PRICES[months][2]),
+    three: fmtPrice(pricing?.economy?.[months]?.[3] ?? ECONOMY_PLAN_PRICES[months][3]),
   })).join("\n");
 }
 
@@ -166,6 +167,7 @@ export async function showVpnServer(env, settings, chatId, lang, userId, serverI
   }
 
   const { minGb, maxGb, minDays, maxDays } = serverBounds(s);
+  const pricing = await loadVpnPricing(env);
   const desc = lang === "en" ? s.description_en || s.description_fa || "" : s.description_fa || s.description_en || "";
   const lines = [
     `<b>${esc(vpnServerTitle(s, lang))}</b>`,
@@ -173,13 +175,13 @@ export async function showVpnServer(env, settings, chatId, lang, userId, serverI
     "",
     ...(isTunnelVpnServer(s)
       ? [t(lang, "vpn_tunnel_tariffs", {
-          one: fmtPrice(TUNNEL_PLAN_PRICES[1]), two: fmtPrice(TUNNEL_PLAN_PRICES[2]), three: fmtPrice(TUNNEL_PLAN_PRICES[3]),
+          one: fmtPrice(pricing.tunnel[1]), two: fmtPrice(pricing.tunnel[2]), three: fmtPrice(pricing.tunnel[3]),
           currency: esc(currencyLabel(settings, lang)),
         })]
       : isUnlimitedVpnServer(s)
         ? [
             t(lang, "vpn_economy_tariff_title", { currency: esc(currencyLabel(settings, lang)) }),
-            economyTariffLines(lang),
+            economyTariffLines(lang, pricing),
           ]
         : [...buildPriceLines(s, settings, lang), t(lang, "vpn_range_gb_line", { min: minGb, max: maxGb }), t(lang, "vpn_range_days_line", { min: minDays, max: maxDays })]),
   ];
@@ -319,7 +321,7 @@ export async function showVpnUnlimitedConfirm(env, settings, chatId, lang, userR
   if (isTunnelVpnServer(server) && users !== 1) {
     return showVpnHome(env, settings, chatId, lang, userRow?.id, sourceMsg);
   }
-  const total = vpnUnlimitedPlanPrice(server, months, users);
+  const total = vpnUnlimitedPlanPrice(server, months, users, await loadVpnPricing(env));
   if (!Number.isSafeInteger(total)) return showVpnHome(env, settings, chatId, lang, userRow?.id, sourceMsg);
   const currency = esc(currencyLabel(settings, lang));
   const walletOn = settings.wallet_enabled === "1";
@@ -582,6 +584,7 @@ export async function handleVpnUserCallback(env, settings, cb, userRow, lang, da
     if (!server || !isUnlimitedVpnServer(server) || Number(server.is_active) !== 1) {
       return showVpnHome(env, settings, chatId, lang, from.id, sourceMsg);
     }
+    const pricing = await loadVpnPricing(env);
     const rows = [[1, 2, 3].map((months) => ({
       text: t(lang, "vpn_month_unit", { months }),
       callback_data: isTunnelVpnServer(server)
@@ -592,15 +595,15 @@ export async function handleVpnUserCallback(env, settings, cb, userRow, lang, da
     const title = isTunnelVpnServer(server)
       ? t(lang, "vpn_pick_tunnel_months_title", {
           server: esc(vpnServerTitle(server, lang)),
-          one: fmtPrice(TUNNEL_PLAN_PRICES[1]),
-          two: fmtPrice(TUNNEL_PLAN_PRICES[2]),
-          three: fmtPrice(TUNNEL_PLAN_PRICES[3]),
+          one: fmtPrice(pricing.tunnel[1]),
+          two: fmtPrice(pricing.tunnel[2]),
+          three: fmtPrice(pricing.tunnel[3]),
           currency: esc(currencyLabel(settings, lang)),
         })
       : t(lang, "vpn_pick_economy_months_title", {
           server: esc(vpnServerTitle(server, lang)),
           currency: esc(currencyLabel(settings, lang)),
-          tariffs: economyTariffLines(lang),
+          tariffs: economyTariffLines(lang, pricing),
         });
     return renderView(env, chatId, sourceMsg, title, kb(rows));
   }
@@ -615,8 +618,9 @@ export async function handleVpnUserCallback(env, settings, cb, userRow, lang, da
     if (isTunnelVpnServer(server)) {
       return showVpnUnlimitedConfirm(env, settings, chatId, lang, userRow, sid, months, 1, sourceMsg);
     }
+    const pricing = await loadVpnPricing(env);
     const rows = [[1, 2, 3].map((users) => ({
-      text: `${t(lang, "vpn_users_unit", { users })} — ${fmtPrice(ECONOMY_PLAN_PRICES[months][users])} ${currencyLabel(settings, lang)}`,
+      text: `${t(lang, "vpn_users_unit", { users })} — ${fmtPrice(pricing.economy[months][users])} ${currencyLabel(settings, lang)}`,
       callback_data: `vpn:ucfm:${sid}:${months}:${users}`,
     }))];
     rows.push([{ text: t(lang, "back"), callback_data: `vpn:um:${sid}` }]);
@@ -767,6 +771,7 @@ export async function showAdminVpnServers(env, settings, chatId, lang, page = 0,
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.max(0, Math.min(page, totalPages - 1));
   const servers = await listVpnServers(env, { activeOnly: false, limit: pageSize, offset: safePage * pageSize });
+  const pricing = await loadVpnPricing(env);
 
   const header = t(lang, "admin_vpn_title", {
     active: activeCount,
@@ -794,9 +799,9 @@ export async function showAdminVpnServers(env, settings, chatId, lang, page = 0,
       ? t(lang, "vpn_type_tunnel")
       : isUnlimitedVpnServer(s) ? t(lang, "vpn_type_unlimited") : t(lang, "vpn_type_volume");
     const priceTag = isTunnelVpnServer(s)
-      ? t(lang, "vpn_tunnel_price_range", { one: fmtPrice(TUNNEL_PLAN_PRICES[1]), three: fmtPrice(TUNNEL_PLAN_PRICES[3]), currency: esc(currencyLabel(settings, lang)) })
+      ? t(lang, "vpn_tunnel_price_range", { one: fmtPrice(pricing.tunnel[1]), three: fmtPrice(pricing.tunnel[3]), currency: esc(currencyLabel(settings, lang)) })
       : isUnlimitedVpnServer(s)
-        ? t(lang, "vpn_economy_price_range", { min: fmtPrice(ECONOMY_PLAN_PRICES[1][1]), max: fmtPrice(ECONOMY_PLAN_PRICES[3][3]), currency: esc(currencyLabel(settings, lang)) })
+        ? t(lang, "vpn_economy_price_range", { min: fmtPrice(pricing.economy[1][1]), max: fmtPrice(pricing.economy[3][3]), currency: esc(currencyLabel(settings, lang)) })
         : `${fmtPrice(s.price_per_gb || 0)}/GB + ${fmtPrice(s.price_per_day || 0)}/${t(lang, "duration_days_short")}`;
     rows.push([
       {
@@ -824,13 +829,14 @@ export async function showAdminVpnServerDetail(env, settings, chatId, lang, serv
     );
   }
   const cur = esc(currencyLabel(settings, lang));
+  const pricing = await loadVpnPricing(env);
   const active = Number(s.is_active) === 1;
   const { minGb, maxGb, minDays, maxDays } = serverBounds(s);
   const serverTypeLabel = isTunnelVpnServer(s)
     ? t(lang, "vpn_type_tunnel")
     : isUnlimitedVpnServer(s) ? t(lang, "vpn_type_unlimited") : t(lang, "vpn_type_volume");
-  const tunnelTariffs = `${t(lang, "vpn_month_unit", { months: 1 })}: ${fmtPrice(TUNNEL_PLAN_PRICES[1])} • ${t(lang, "vpn_month_unit", { months: 2 })}: ${fmtPrice(TUNNEL_PLAN_PRICES[2])} • ${t(lang, "vpn_month_unit", { months: 3 })}: ${fmtPrice(TUNNEL_PLAN_PRICES[3])} ${cur}`;
-  const economyTariffs = `${t(lang, "vpn_economy_tariff_title", { currency: cur })}\n${economyTariffLines(lang)}`;
+  const tunnelTariffs = `${t(lang, "vpn_month_unit", { months: 1 })}: ${fmtPrice(pricing.tunnel[1])} • ${t(lang, "vpn_month_unit", { months: 2 })}: ${fmtPrice(pricing.tunnel[2])} • ${t(lang, "vpn_month_unit", { months: 3 })}: ${fmtPrice(pricing.tunnel[3])} ${cur}`;
+  const economyTariffs = `${t(lang, "vpn_economy_tariff_title", { currency: cur })}\n${economyTariffLines(lang, pricing)}`;
   const text = `${serverTypeLabel}
 ${t(lang, "admin_vpn_server_detail", {
     id: s.id,
@@ -1060,7 +1066,8 @@ export async function handleVpnAdminStateMessage(env, settings, msg, lang) {
         await showAdminVpnServerDetail(env, settings, chatId, lang, newId, null);
         return true;
       }
-      const fixedVolumePrice = volumeRetailPriceForServer({ server_type: "volume", name_fa: d.name_fa, name_en: nameEn });
+      const configuredPricing = await loadVpnPricing(env);
+      const fixedVolumePrice = volumeRetailPriceForServer({ server_type: "volume", name_fa: d.name_fa, name_en: nameEn }, configuredPricing.volume);
       if (fixedVolumePrice !== null) {
         const newId = await createVpnServer(env, {
           name_fa: d.name_fa,

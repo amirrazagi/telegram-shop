@@ -1787,3 +1787,35 @@ test("31. Existing volume VPN entries are upgraded to MRC retail prices once", a
     h.restore();
   }
 });
+
+
+test("Admin price hub lets admins edit VPN tariffs from one organized panel", async () => {
+  const h = createHarness();
+  try {
+    const admin = { id: 100, first_name: "Admin", language_code: "fa" };
+    await handleMessage(h.env, makeMsg(admin, "/start"));
+    await handleCallback(h.env, makeCb(admin, "adm:prices"));
+    let view = h.calls.filter((call) => call.method === "editMessageText").at(-1).body;
+    assert.match(view.text, /مدیریت قیمت‌ها/);
+    assert.ok(view.reply_markup.inline_keyboard.flat().some((button) => button.callback_data === "adm:prices:vpn"));
+    assert.ok(view.reply_markup.inline_keyboard.flat().some((button) => button.callback_data === "adm:prods:0"));
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:prices:vpn"));
+    view = h.calls.filter((call) => call.method === "editMessageText").at(-1).body;
+    assert.ok(view.reply_markup.inline_keyboard.flat().some((button) => button.callback_data === "adm:pricevpn:economy_1_1"));
+    assert.ok(view.reply_markup.inline_keyboard.flat().some((button) => button.callback_data === "adm:pricevpn:tunnel_3"));
+
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:pricevpn:economy_1_1"));
+    assert.deepEqual(await h.DB.prepare("SELECT state, data FROM user_state WHERE user_id = ?").bind(admin.id).first(), { state: "edit_vpn_price", data: '{"key":"economy_1_1"}' });
+    await handleMessage(h.env, makeMsg(admin, "123456"));
+    const saved = await h.DB.prepare("SELECT value FROM settings WHERE key = ?").bind("vpn_price_economy_1_1").first();
+    assert.equal(saved.value, "123456");
+    view = h.calls.filter((call) => call.method === "sendMessage").at(-1).body;
+    assert.match(view.text, /تعرفه‌های VPN/);
+    assert.ok(view.reply_markup.inline_keyboard.flat().some((button) => button.text.includes("123,456")));
+  } finally {
+    h.restore();
+  }
+});
