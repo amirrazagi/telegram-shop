@@ -1,6 +1,7 @@
 // User-facing views and interactive flows (shop, orders, profile, referrals, wallet)
 
 import { t } from "./i18n.js";
+import { cardTransferDetails } from "./card-payment.js";
 import {
   MAX_ORDER_QTY,
   awardReferralCommission,
@@ -544,6 +545,7 @@ export async function handleConfirmOrder(
   await answerCb();
 
   const pName = esc(productName(result.product, lang));
+  const paymentInfo = paymentMethod === "wallet" ? null : cardTransferDetails(settings, lang, result.totalPrice);
   const userMsg =
     paymentMethod === "wallet"
       ? t(lang, "order_created_wallet", {
@@ -558,20 +560,15 @@ export async function handleConfirmOrder(
           id: result.orderId,
           product: pName,
           qty: result.quantity,
-          price: fmtPrice(result.totalPrice),
-          currency: cur,
+          payment_details: paymentInfo.details,
         });
+  const userRows = [
+    ...(paymentInfo?.copyButtons || []),
+    [{ text: t(lang, "my_orders"), callback_data: "menu:orders" }],
+    [{ text: t(lang, "main_menu_btn"), callback_data: "menu:main" }],
+  ];
 
-  await renderView(
-    env,
-    chatId,
-    sourceMsg,
-    userMsg,
-    kb([
-      [{ text: t(lang, "my_orders"), callback_data: "menu:orders" }],
-      [{ text: t(lang, "main_menu_btn"), callback_data: "menu:main" }],
-    ])
-  );
+  await renderView(env, chatId, sourceMsg, userMsg, kb(userRows));
 
   // If paid instantly via wallet, award referral commission immediately
   if (result.status === "paid") {
@@ -872,7 +869,11 @@ export async function startTopupReceiptStep(env, settings, chatId, lang, userId,
     instructions,
   });
 
-  return renderView(env, chatId, sourceMsg, text, kb([[{ text: t(lang, "cancel"), callback_data: "wal:cancel" }]]));
+  const copyButtons = cardTransferDetails(settings, lang, amount).copyButtons;
+  return renderView(env, chatId, sourceMsg, text, kb([
+    ...copyButtons,
+    [{ text: t(lang, "cancel"), callback_data: "wal:cancel" }],
+  ]));
 }
 
 export async function showWalletTransactions(env, settings, chatId, lang, userId, page = 0, sourceMsg = null) {
