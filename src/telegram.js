@@ -43,10 +43,11 @@ export async function tg(env, method, payload = {}) {
   if (!env.BOT_TOKEN) throw new Error("BOT_TOKEN is not set");
   let res;
   try {
+    const multipart = typeof FormData !== "undefined" && payload instanceof FormData;
     res = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
+      ...(multipart ? {} : { headers: { "content-type": "application/json" } }),
+      body: multipart ? payload : JSON.stringify(payload),
     });
   } catch (e) {
     console.error("Telegram fetch error", method, e);
@@ -78,18 +79,34 @@ export async function sendMessage(env, chatId, text, extra = {}) {
   return res;
 }
 
+function photoPayload(chatId, photo, caption, extra = {}) {
+  return { chat_id: chatId, photo, caption, parse_mode: "HTML", ...extra };
+}
+
+function multipartPhotoPayload(payload) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(payload)) {
+    if (value === undefined || value === null) continue;
+    if (key === "photo") {
+      const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+      form.append(key, new Blob([bytes], { type: "image/jpeg" }), "mrc-welcome.jpg");
+    } else if (typeof value === "object") {
+      form.append(key, JSON.stringify(value));
+    } else {
+      form.append(key, String(value));
+    }
+  }
+  return form;
+}
+
 export async function sendPhoto(env, chatId, photo, caption, extra = {}) {
-  const payload = {
-    chat_id: chatId,
-    photo,
-    caption,
-    parse_mode: "HTML",
-    ...extra,
-  };
-  const res = await tg(env, "sendPhoto", payload);
+  const payload = photoPayload(chatId, photo, caption, extra);
+  const binaryPhoto = photo instanceof Uint8Array || photo instanceof ArrayBuffer;
+  const requestPayload = binaryPhoto ? multipartPhotoPayload(payload) : payload;
+  const res = await tg(env, "sendPhoto", requestPayload);
   if (isHtmlParseError(res)) {
-    const { parse_mode: _pm, ...plain } = payload;
-    return tg(env, "sendPhoto", { ...plain, caption: stripHtmlTags(caption).slice(0, 1024) });
+    const plainPayload = { ...payload, caption: stripHtmlTags(caption).slice(0, 1024) };
+    return tg(env, "sendPhoto", binaryPhoto ? multipartPhotoPayload(plainPayload) : plainPayload);
   }
   return res;
 }
