@@ -5,7 +5,7 @@ The Worker now serves the bilingual store at `/miniapp` and exposes authenticate
 ## Launching from Telegram
 
 1. Deploy the Worker and its static assets with `npm run deploy`.
-2. In the Cloudflare Worker settings, set the non-secret variable `MINI_APP_URL` to the exact HTTPS URL for the deployed Worker, ending in `/miniapp` (for example `https://<your-worker-domain>/miniapp`). The `/start` keyboard adds the Mini App launch button only when this value is configured; `/start` also installs the Mini App button beside the message composer for that user.
+2. In the Cloudflare Worker settings, set the non-secret variable `MINI_APP_URL` to the exact HTTPS URL for the deployed Worker, ending in `/miniapp` (for example `https://<your-worker-domain>/miniapp`). The main `/start` keyboard adds the Mini App launch button only when this value is configured.
 3. Set `BOT_USERNAME` if you want to avoid auto-detection of the bot username; otherwise the Worker uses `getMe` to build referral links.
 4. Open the bot and send `/start`. The store, VPN plans, wallet, order history, referrals, support, help, and testimonials are available in the Mini App. Admins also get an in-app pending-order/top-up review queue; the rest of the existing admin management tools remain available from the bot's admin panel.
 

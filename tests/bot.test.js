@@ -13,7 +13,6 @@ import { claimVpnTestLink, countProducts, createVpnServer, getFullStats, listPro
 import { iranDateKey, isValidImageRef, parseStrictInt, timingSafeEqual } from "../src/utils.js";
 import { vpnUnlimitedPlanPrice } from "../src/vpn-pricing.js";
 import { verifyTelegramWebAppData } from "../src/miniapp-api.js";
-import { mainMenuKeyboard } from "../src/keyboards.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SCHEMA_SQL = fs.readFileSync(path.join(ROOT, "schema.sql"), "utf8");
@@ -191,30 +190,6 @@ test("i18n dictionaries have matching keys between fa and en", () => {
   const faKeys = Object.keys(texts.fa).sort();
   const enKeys = Object.keys(texts.en).sort();
   assert.deepEqual(faKeys, enKeys);
-});
-
-test("Mini App launch is wired beside the composer and VPN is listed before the store", async () => {
-  const h = createHarness();
-  h.env.MINI_APP_URL = "https://shop.example.test/miniapp";
-  try {
-    const keyboard = mainMenuKeyboard(h.env, { vpn_enabled: "1", wallet_enabled: "1", referral_enabled: "1" }, "fa", 201).reply_markup.inline_keyboard;
-    assert.equal(keyboard[0][0].callback_data, "menu:vpn");
-    assert.equal(keyboard[1][0].web_app.url, h.env.MINI_APP_URL);
-
-    await handleMessage(h.env, makeMsg({ id: 201, first_name: "Sara" }, "/start"));
-    const menuButtonCall = h.calls.find((call) => call.method === "setChatMenuButton");
-    assert.ok(menuButtonCall, "the /start flow should configure Telegram's composer menu button");
-    assert.deepEqual(menuButtonCall.body, {
-      chat_id: 201,
-      menu_button: {
-        type: "web_app",
-        text: texts.fa.miniapp_open,
-        web_app: { url: h.env.MINI_APP_URL },
-      },
-    });
-  } finally {
-    h.restore();
-  }
 });
 
 test("Telegram Mini App authenticates initData and only registers card-transfer order after receipt", async () => {

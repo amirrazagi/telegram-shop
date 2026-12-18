@@ -275,9 +275,9 @@ async function ensureMiniAppUser(env, tgUser) {
 
 async function bootstrap(env, user, settings, lang) {
   const [categories, products, volumeServers, unlimitedServers, pricing, orders, topups, transactions, referrals, profile, allReferralCount, testimonials] = await Promise.all([
-    listCategories(env, { activeOnly: true, limit: 1000 }),
-    listProducts(env, { activeOnly: true, limit: 1000 }),
-    listVpnServers(env, { activeOnly: true, limit: 1000 }),
+    listCategories(env, { activeOnly: true, limit: 100 }),
+    listProducts(env, { activeOnly: true, limit: 100 }),
+    listVpnServers(env, { activeOnly: true, limit: 100 }),
     env.DB.prepare("SELECT * FROM vpn_servers WHERE is_active = 1 AND server_type = 'unlimited' ORDER BY sort_order, id").all().then((r) => r.results || []),
     loadVpnPricing(env),
     listUserOrders(env, user.id, { limit: 30 }),
