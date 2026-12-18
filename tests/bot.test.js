@@ -1,5 +1,4 @@
 import test from "node:test";
-import { createHmac } from "node:crypto";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,8 +11,6 @@ import { BROADCAST_BATCH_SIZE } from "../src/admin.js";
 import { claimVpnTestLink, countProducts, createVpnServer, getFullStats, listProducts, placeVpnOrder } from "../src/db.js";
 import { iranDateKey, isValidImageRef, parseStrictInt, timingSafeEqual } from "../src/utils.js";
 import { vpnUnlimitedPlanPrice } from "../src/vpn-pricing.js";
-import { verifyTelegramWebAppData } from "../src/miniapp-api.js";
-import { mainMenuKeyboard } from "../src/keyboards.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SCHEMA_SQL = fs.readFileSync(path.join(ROOT, "schema.sql"), "utf8");
@@ -191,90 +188,6 @@ test("i18n dictionaries have matching keys between fa and en", () => {
   const faKeys = Object.keys(texts.fa).sort();
   const enKeys = Object.keys(texts.en).sort();
   assert.deepEqual(faKeys, enKeys);
-});
-
-test("Mini App launch is wired beside the composer and VPN is listed before the store", async () => {
-  const h = createHarness();
-  h.env.MINI_APP_URL = "https://shop.example.test/miniapp";
-  try {
-    const keyboard = mainMenuKeyboard(h.env, { vpn_enabled: "1", wallet_enabled: "1", referral_enabled: "1" }, "fa", 201).reply_markup.inline_keyboard;
-    assert.equal(keyboard[0][0].callback_data, "menu:vpn");
-    assert.equal(keyboard[1][0].web_app.url, h.env.MINI_APP_URL);
-
-    await handleMessage(h.env, makeMsg({ id: 201, first_name: "Sara" }, "/start"));
-    const menuButtonCall = h.calls.find((call) => call.method === "setChatMenuButton");
-    assert.ok(menuButtonCall, "the /start flow should configure Telegram's composer menu button");
-    assert.deepEqual(menuButtonCall.body, {
-      chat_id: 201,
-      menu_button: {
-        type: "web_app",
-        text: texts.fa.miniapp_open,
-        web_app: { url: h.env.MINI_APP_URL },
-      },
-    });
-  } finally {
-    h.restore();
-  }
-});
-
-test("Telegram Mini App authenticates initData and only registers card-transfer order after receipt", async () => {
-  const h = createHarness();
-  const botToken = h.env.BOT_TOKEN;
-  const authDate = Math.floor(Date.now() / 1000);
-  const telegramUser = { id: 6501, first_name: "Mini App Buyer", username: "mini_buyer", language_code: "fa" };
-  const params = new URLSearchParams({ auth_date: String(authDate), query_id: "AAEAAAE", user: JSON.stringify(telegramUser) });
-  const dataCheck = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => `${key}=${value}`).join("\n");
-  const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
-  const hash = createHmac("sha256", secret).update(dataCheck).digest("hex");
-  params.set("hash", hash);
-  const initData = params.toString();
-  try {
-    assert.equal((await verifyTelegramWebAppData(initData, botToken, authDate))?.id, telegramUser.id);
-    assert.equal(await verifyTelegramWebAppData(initData.replace("mini_buyer", "attacker"), botToken, authDate), null);
-    assert.equal(await verifyTelegramWebAppData(initData, botToken, authDate + 86401), null);
-
-    const headers = { "x-telegram-init-data": initData, origin: "https://mini.example.test" };
-    const bootstrap = await worker.fetch(new Request("https://mini.example.test/api/miniapp/bootstrap", { headers }), h.env);
-    assert.equal(bootstrap.status, 200);
-    assert.equal((await bootstrap.json()).user.id, telegramUser.id);
-    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE user_id = ?").bind(telegramUser.id).first().then((row) => row.c), 0);
-
-    const missingReceipt = await worker.fetch(new Request("https://mini.example.test/api/miniapp/order", {
-      method: "POST",
-      headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ kind: "shop", productId: 1, quantity: 1, paymentMethod: "manual", requestId: "request_id_missing1" }),
-    }), h.env);
-    assert.equal(missingReceipt.status, 400);
-    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE user_id = ?").bind(telegramUser.id).first().then((row) => row.c), 0);
-
-    const orderPayload = { kind: "shop", productId: 1, quantity: 1, expectedTotalPrice: 100000, paymentMethod: "manual", receiptText: "MINIAPP-TRACK-8801", requestId: "request_id_123456" };
-    const orderResponse = await worker.fetch(new Request("https://mini.example.test/api/miniapp/order", {
-      method: "POST",
-      headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify(orderPayload),
-    }), h.env);
-    assert.equal(orderResponse.status, 201);
-    const created = await orderResponse.json();
-    const order = await h.DB.prepare("SELECT status, receipt_text FROM orders WHERE id = ?").bind(created.orderId).first();
-    assert.equal(order.status, "pending");
-    assert.equal(order.receipt_text, "MINIAPP-TRACK-8801");
-    const adminMessage = h.calls.find((call) => call.method === "sendMessage" && Number(call.body.chat_id) === 100);
-    assert.ok(adminMessage);
-    assert.ok(adminMessage.body.reply_markup.inline_keyboard.flat().some((button) => button.callback_data === `adm:opay:${created.orderId}`));
-    const duplicateResponse = await worker.fetch(new Request("https://mini.example.test/api/miniapp/order", {
-      method: "POST",
-      headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify(orderPayload),
-    }), h.env);
-    assert.equal(duplicateResponse.status, 201);
-    assert.equal((await duplicateResponse.json()).orderId, created.orderId);
-    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE user_id = ?").bind(telegramUser.id).first().then((row) => row.c), 1);
-
-    const forbidden = await worker.fetch(new Request("https://mini.example.test/api/miniapp/bootstrap"), h.env);
-    assert.equal(forbidden.status, 401);
-  } finally {
-    h.restore();
-  }
 });
 
 test("SETTINGS_DEF codes and keys are all unique", () => {

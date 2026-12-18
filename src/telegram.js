@@ -63,26 +63,6 @@ export async function tg(env, method, payload = {}) {
   return data;
 }
 
-export async function setMiniAppMenuButton(env, chatId, url, text) {
-  let appUrl;
-  try {
-    appUrl = new URL(String(url || ""));
-  } catch {
-    return { ok: false, description: "Invalid Mini App URL" };
-  }
-  if (appUrl.protocol !== "https:" || !Number.isSafeInteger(Number(chatId)) || !env?.BOT_TOKEN) {
-    return { ok: false, description: "Mini App menu button is not configured" };
-  }
-  return tg(env, "setChatMenuButton", {
-    chat_id: Number(chatId),
-    menu_button: {
-      type: "web_app",
-      text: String(text || "Open store").slice(0, 64),
-      web_app: { url: appUrl.toString() },
-    },
-  });
-}
-
 export async function sendMessage(env, chatId, text, extra = {}) {
   const payload = {
     chat_id: chatId,
