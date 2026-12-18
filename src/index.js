@@ -127,6 +127,8 @@ export async function handleMessage(env, msg) {
   // `/start` clears any lingering multi-step state so users/admins never get stuck
   if (parsed?.cmd === "/start") {
     await clearState(env, from.id);
+    // Clear any per-chat Mini App menu button left by an older Worker version.
+    await tg(env, "setChatMenuButton", { chat_id: chatId, menu_button: { type: "default" } });
 
     // Deep-link language switch: /start fa | /start en
     const lowArg = parsed.arg.toLowerCase();

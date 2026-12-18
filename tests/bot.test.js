@@ -360,8 +360,11 @@ test("Bug fix: language selection answers callback query ONLY ONCE and shows wel
   try {
     const user = { id: 201, first_name: "Sara" };
     await handleMessage(h.env, makeMsg(user, "/start"));
-    assert.equal(h.calls.length, 1);
-    assert.match(h.calls[0].body.text, /زبان/);
+    const resetMenu = h.calls.find((call) => call.method === "setChatMenuButton");
+    assert.deepEqual(resetMenu?.body, { chat_id: user.id, menu_button: { type: "default" } });
+    const languagePrompt = h.calls.find((call) => call.method === "sendMessage");
+    assert.ok(languagePrompt);
+    assert.match(languagePrompt.body.text, /زبان/);
 
     h.clearCalls();
     await handleCallback(h.env, makeCb(user, "lang:en"));
@@ -598,7 +601,8 @@ test("Admin Panel: edit settings dynamically, edit product fields, toggle wallet
     // User opens main menu -> sees updated escaped shop name!
     h.clearCalls();
     await handleMessage(h.env, makeMsg(user, "/start"));
-    assert.match(h.calls[0].body.text, /دیجی‌شاپ &lt;جدید&gt;/);
+    const updatedWelcome = h.calls.find((call) => call.method === "sendMessage");
+    assert.match(updatedWelcome.body.text, /دیجی‌شاپ &lt;جدید&gt;/);
 
     // Toggle maintenance mode ON -> blocks user, allows admin
     await handleCallback(h.env, makeCb(admin, "adm:sett:mm"));
