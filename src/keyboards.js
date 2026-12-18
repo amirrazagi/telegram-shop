@@ -71,7 +71,7 @@ export function adminMenuKeyboard(lang, counters = { pendingOrders: 0, pendingTo
     [{ text: t(lang, "admin_vpn_btn"), callback_data: "adm:vpn:0" }],
     [
       { text: t(lang, "vpn_add_volume_server_btn"), callback_data: "adm:vpna:v" },
-      { text: t(lang, "vpn_add_unlimited_server_btn"), callback_data: "adm:vpna:u" },
+      { text: t(lang, "vpn_add_unlimited_server_btn"), callback_data: "adm:vpna:t" },
     ],
     [{ text: t(lang, "admin_orders", { pending: counters.pendingOrders }), callback_data: "adm:ords:a:0" }],
     [{ text: t(lang, "admin_topups", { pending: counters.pendingTopups }), callback_data: "adm:tops:p:0" }],
