@@ -780,6 +780,27 @@ export async function deleteArchivedBatchPermanently(env, batchId) {
   return { ok: true, ordersDeleted: Number(orders?.c || 0), topupsDeleted: Number(topups?.c || 0) };
 }
 
+export async function deleteAllOrdersPermanently(env, expectedCount = null) {
+  if (!env?.DB) return { ok: false, reason: "no_db" };
+  const row = await env.DB.prepare("SELECT COUNT(*) AS count FROM orders").first();
+  const count = Number(row?.count || 0);
+  if (!count) return { ok: false, reason: "empty", deleted: 0 };
+  if (expectedCount !== null && count !== Number(expectedCount)) return { ok: false, reason: "changed", deleted: 0 };
+  const deleteResult = expectedCount === null
+    ? await env.DB.prepare("DELETE FROM orders").run()
+    : await env.DB.prepare("DELETE FROM orders WHERE (SELECT COUNT(*) FROM orders) = ?").bind(count).run();
+  const deleted = Number(deleteResult?.meta?.changes || 0);
+  if (!deleted) return { ok: false, reason: "changed", deleted: 0 };
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE archive_batches SET
+      orders_count = 0, orders_paid_count = 0, orders_paid_sum = 0,
+      receipt_photos_count = (SELECT COUNT(*) FROM topup_requests WHERE topup_requests.archive_batch_id = archive_batches.id AND topup_requests.receipt_file_id IS NOT NULL AND topup_requests.receipt_file_id != '')`),
+    env.DB.prepare(`DELETE FROM archive_batches
+      WHERE NOT EXISTS (SELECT 1 FROM topup_requests WHERE topup_requests.archive_batch_id = archive_batches.id AND topup_requests.is_archived = 1)`),
+  ]);
+  return { ok: true, deleted };
+}
+
 export async function deleteAllArchivedRecords(env) {
   if (!env?.DB) return { ok: false, reason: "no_db" };
   const [orders, topups] = await Promise.all([
@@ -1572,7 +1593,10 @@ export async function deleteProductSafe(env, productId) {
  * - Atomic stock verification & decrement (`stock >= quantity AND is_active = 1`)
  * - Atomic wallet deduction with compensating rollback on conflict
  */
-export async function placeOrder(env, { userId, productId, quantity = 1, paymentMethod = "manual", nonce = null }) {
+export async function placeOrder(env, {
+  userId, productId, quantity = 1, paymentMethod = "manual", nonce = null,
+  expectedTotalPrice = null, receiptFileId = "", receiptText = "",
+}) {
   if (!env.DB) return { ok: false, reason: "no_db" };
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ORDER_QTY) {
     return { ok: false, reason: "invalid_quantity" };
@@ -1595,6 +1619,9 @@ export async function placeOrder(env, { userId, productId, quantity = 1, payment
   const totalPrice = Number(product.price) * quantity;
   if (!Number.isSafeInteger(totalPrice) || totalPrice < 0) {
     return { ok: false, reason: "invalid_total" };
+  }
+  if (expectedTotalPrice !== null && Number(expectedTotalPrice) !== totalPrice) {
+    return { ok: false, reason: "price_changed", totalPrice };
   }
 
   if (method === "wallet") {
@@ -1646,10 +1673,11 @@ export async function placeOrder(env, { userId, productId, quantity = 1, payment
   let orderId;
   try {
     const ins = await env.DB.prepare(
-      `INSERT INTO orders (user_id, product_id, quantity, duration_days, total_price, payment_method, status, nonce, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
+      `INSERT INTO orders (user_id, product_id, quantity, duration_days, total_price, payment_method, status, nonce, receipt_file_id, receipt_text, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
     )
-      .bind(userId, product.id, quantity, durationDays, totalPrice, method, status, nonce)
+      .bind(userId, product.id, quantity, durationDays, totalPrice, method, status, nonce,
+        String(receiptFileId || ""), String(receiptText || "").slice(0, 1000))
       .run();
     orderId = ins?.meta?.last_row_id;
   } catch (e) {
@@ -2720,7 +2748,8 @@ async function getOrCreateVpnPlaceholderProductId(env) {
  */
 export async function placeVpnOrder(env, {
   userId, serverId, gb = 0, days = 0, months = 0, users = 0,
-  paymentMethod = "manual", nonce = null,
+  paymentMethod = "manual", nonce = null, expectedTotalPrice = null,
+  receiptFileId = "", receiptText = "",
 }) {
   if (!env.DB) return { ok: false, reason: "no_db" };
   const method = paymentMethod === "wallet" ? "wallet" : "manual";
@@ -2759,6 +2788,9 @@ export async function placeVpnOrder(env, {
     totalPrice = calcVpnPrice(server, gb, days);
   }
   if (!Number.isSafeInteger(totalPrice) || totalPrice < 0) return { ok: false, reason: "invalid_total" };
+  if (expectedTotalPrice !== null && Number(expectedTotalPrice) !== totalPrice) {
+    return { ok: false, reason: "price_changed", totalPrice };
+  }
 
   if (method === "wallet") {
     const u = await getUser(env, userId);
@@ -2795,10 +2827,11 @@ export async function placeVpnOrder(env, {
   let orderId;
   try {
     const ins = await env.DB.prepare(
-      `INSERT INTO orders (user_id, product_id, vpn_server_id, vpn_gb, vpn_months, vpn_users, quantity, duration_days, total_price, payment_method, status, nonce, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
+      `INSERT INTO orders (user_id, product_id, vpn_server_id, vpn_gb, vpn_months, vpn_users, quantity, duration_days, total_price, payment_method, status, nonce, receipt_file_id, receipt_text, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
     )
-      .bind(userId, placeholderPid, server.id, gb, unlimited ? months : 0, unlimited ? users : 0, days, totalPrice, method, status, nonce)
+      .bind(userId, placeholderPid, server.id, gb, unlimited ? months : 0, unlimited ? users : 0, days, totalPrice, method, status, nonce,
+        String(receiptFileId || ""), String(receiptText || "").slice(0, 1000))
       .run();
     orderId = ins?.meta?.last_row_id;
   } catch (e) {

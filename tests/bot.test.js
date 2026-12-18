@@ -491,6 +491,8 @@ test("Profile & Referrals: invite link generation, signup bonus, self/repeat gua
     // Bob buys Sample Product 1 (100,000) via manual order -> admin approves -> Alice gets 5% = 5,000 commission!
     await handleCallback(h.env, makeCb(bob, "lang:fa"));
     await handleCallback(h.env, makeCb(bob, "cfm:1:1:m:nonce001"));
+    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS c FROM orders").first().then((row) => row.c), 0);
+    await handleMessage(h.env, makeMsg(bob, "TRACK-REFERRAL-1"));
     const admin = { id: 100, first_name: "Admin" };
     await handleMessage(h.env, makeMsg(admin, "/start fa"));
     await handleCallback(h.env, makeCb(admin, "adm:opay:1"));
@@ -1028,6 +1030,8 @@ test("Manual delivery: 1-tap order approve+deliver copies multiple files/message
     // Buyer creates a manual pending order
     h.clearCalls();
     await handleCallback(h.env, makeCb(buyer, "cfm:1:1:m:deliv1"));
+    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS c FROM orders").first().then((row) => row.c), 0);
+    await handleMessage(h.env, makeMsg(buyer, "TRACK-DELIVERY-1"));
     const adminNotif = h.calls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === "100");
     assert.ok(adminNotif);
     const notifButtons = adminNotif.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
@@ -1233,6 +1237,8 @@ test("Product min_qty & toggleable usage duration (1..30 days): validation, clam
     // 7) Valid order at qty=5 snapshots duration_days=21 even if admin later turns duration OFF
     h.clearCalls();
     await handleCallback(h.env, makeCb(buyer, "cfm:1:5:m:validmin5"));
+    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS c FROM orders").first().then((row) => row.c), 0);
+    await handleMessage(h.env, makeMsg(buyer, "TRACK-MINIMUM-5"));
     const adminNotif = h.calls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === "100");
     assert.match(adminNotif.body.text, /21 روز/);
     await handleCallback(h.env, makeCb(admin, "adm:pdtog:1")); // turn OFF now
@@ -1288,6 +1294,7 @@ test("Archive & Reset: moves orders & receipts into dated batch, preserves recei
     // Create 1 wallet-paid order + 1 pending manual order
     await handleCallback(h.env, makeCb(buyer, "cfm:1:1:w:arcw1"));
     await handleCallback(h.env, makeCb(buyer, "cfm:1:1:m:arcm1"));
+    await handleMessage(h.env, makeMsg(buyer, "ARCHIVE-ORDER-RECEIPT"));
 
     const balBefore = (await h.DB.prepare("SELECT wallet_balance FROM users WHERE id = 601").first()).wallet_balance;
 
@@ -1413,6 +1420,7 @@ test("Admin can permanently delete orders with receipts and purge archived order
     assert.equal(await h.DB.prepare("SELECT COUNT(*) AS count FROM topup_requests WHERE id = ?").bind(liveTopupId).first().then((row) => row.count), 0);
 
     await handleCallback(h.env, makeCb(buyer, "cfm:1:1:m:full-del-1"));
+    await handleMessage(h.env, makeMsg(buyer, "TX-DELETE"));
     await h.DB.prepare("UPDATE orders SET receipt_file_id = 'ORDER_RECEIPT_TO_DELETE', receipt_text = 'TX-DELETE' WHERE id = 1").run();
     h.clearCalls();
     await handleCallback(h.env, makeCb(admin, "adm:o:1"));
@@ -1423,6 +1431,7 @@ test("Admin can permanently delete orders with receipts and purge archived order
     assert.equal(await h.DB.prepare("SELECT COUNT(*) AS count FROM orders WHERE id = 1").first().then((row) => row.count), 0);
 
     await handleCallback(h.env, makeCb(buyer, "cfm:1:1:m:full-del-2"));
+    await handleMessage(h.env, makeMsg(buyer, "ARCHIVED-ORDER-TX"));
     await h.DB.prepare("UPDATE orders SET receipt_file_id = 'ARCHIVED_ORDER_RECEIPT' WHERE id = 2").run();
     const topup = await h.DB.prepare(
       "INSERT INTO topup_requests (user_id, amount, receipt_file_id, receipt_text, status) VALUES (?, 50000, 'ARCHIVED_TOPUP_RECEIPT', 'ARCH-TX', 'pending')"
@@ -1465,6 +1474,22 @@ test("Admin can permanently delete orders with receipts and purge archived order
     await handleCallback(h.env, makeCb(admin, "adm:arcdelall"));
     await handleCallback(h.env, makeCb(admin, "adm:arcdelallc"));
     assert.equal(await h.DB.prepare("SELECT COUNT(*) AS count FROM topup_requests WHERE is_archived = 1").first().then((row) => row.count), 0);
+    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS count FROM archive_batches").first().then((row) => row.count), 0);
+
+    await handleCallback(h.env, makeCb(buyer, "cfm:1:1:m:wipe-all-test"));
+    await handleMessage(h.env, makeMsg(buyer, "WIPE-ORDER-RECEIPT"));
+    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS count FROM orders").first().then((row) => row.count), 1);
+    h.clearCalls();
+    await handleCallback(h.env, makeCb(admin, "adm:arc"));
+    detail = h.calls.find((call) => call.method === "editMessageText").body;
+    assert.ok(detail.reply_markup.inline_keyboard.flat().some((button) => button.callback_data === "adm:orderwipe"));
+    await handleCallback(h.env, makeCb(admin, "adm:orderwipe"));
+    await h.DB.prepare("INSERT INTO orders (user_id, product_id, quantity, total_price, payment_method, status) VALUES (?, 1, 1, 100000, 'manual', 'pending')").bind(buyer.id).run();
+    await handleCallback(h.env, makeCb(admin, "adm:orderwipec:1"));
+    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS count FROM orders").first().then((row) => row.count), 2, "stale confirmation must not wipe newly arrived orders");
+    await handleCallback(h.env, makeCb(admin, "adm:orderwipe"));
+    await handleCallback(h.env, makeCb(admin, "adm:orderwipec:2"));
+    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS count FROM orders").first().then((row) => row.count), 0);
     assert.equal(await h.DB.prepare("SELECT COUNT(*) AS count FROM archive_batches").first().then((row) => row.count), 0);
   } finally {
     h.restore();
@@ -1638,6 +1663,8 @@ test("27. Remove test-server UI; add volume and unlimited VPN flows and unrestri
     const volumePay = volumeConfirm.reply_markup.inline_keyboard.flat().find((b) => b.callback_data.startsWith(`vpnb:${volumeId}:5:3:m:`));
     assert.ok(volumePay);
     await handleCallback(h.env, makeCb(buyer, volumePay.callback_data));
+    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE vpn_server_id = ?").bind(volumeId).first().then((row) => row.c), 0);
+    await handleMessage(h.env, makeMsg(buyer, "VPN-VOLUME-RECEIPT"));
     const volumeOrder = await h.DB.prepare("SELECT * FROM orders WHERE vpn_server_id = ?").bind(volumeId).first();
     assert.equal(volumeOrder.total_price, 11500); // (5 GB × 2,000) + (3 days × 500)
     assert.equal(volumeOrder.vpn_gb, 5);
@@ -1664,6 +1691,8 @@ test("27. Remove test-server UI; add volume and unlimited VPN flows and unrestri
     const payBtn = confirm.reply_markup.inline_keyboard.flat().find((b) => b.callback_data.startsWith(`vpnub:${unlimitedId}:2:3:m:`));
     assert.ok(payBtn);
     await handleCallback(h.env, makeCb(buyer, payBtn.callback_data));
+    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE vpn_server_id = ?").bind(unlimitedId).first().then((row) => row.c), 0);
+    await handleMessage(h.env, makeMsg(buyer, "VPN-UNLIMITED-RECEIPT"));
     const priorOrder = await h.DB.prepare("SELECT * FROM orders WHERE vpn_server_id = ?").bind(unlimitedId).first();
     assert.equal(priorOrder.vpn_gb, 0);
     assert.equal(priorOrder.duration_days, 0);
@@ -1919,20 +1948,29 @@ test("Card-transfer checkout shows destination and native copy buttons for shop 
     let view = h.calls.filter((call) => call.method === "editMessageText").at(-1).body;
     assert.match(view.text, /6037-0000-0000-1234/);
     assert.match(view.text, /Test Holder/);
-    const shopOrder = await h.DB.prepare("SELECT total_price FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(buyer.id).first();
+    assert.match(view.text, /ثبت خرید پس از دریافت رسید/);
+    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE user_id = ?").bind(buyer.id).first().then((row) => row.c), 0);
     let buttons = view.reply_markup.inline_keyboard.flat();
-    assert.ok(buttons.some((button) => button.copy_text?.text === String(shopOrder.total_price)));
+    assert.ok(buttons.some((button) => button.copy_text?.text === "100000"));
     assert.ok(buttons.some((button) => button.copy_text?.text === "6037-0000-0000-1234"));
+    await handleMessage(h.env, makeMsg(buyer, "SHOP-RECEIPT-TX"));
+    const shopOrder = await h.DB.prepare("SELECT total_price, receipt_text FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(buyer.id).first();
+    assert.equal(shopOrder.total_price, 100000);
+    assert.equal(shopOrder.receipt_text, "SHOP-RECEIPT-TX");
 
     const serverId = await createVpnServer(h.env, { name_fa: "سرور نامحدود خرید", name_en: "Unlimited purchase", server_type: "tunnel" });
     h.clearCalls();
     await handleCallback(h.env, makeCb(buyer, `vpnub:${serverId}:1:1:m:cardvpn1`));
     view = h.calls.filter((call) => call.method === "editMessageText").at(-1).body;
     assert.match(view.text, /6037-0000-0000-1234/);
-    const vpnOrder = await h.DB.prepare("SELECT total_price FROM orders WHERE user_id = ? AND vpn_server_id = ?").bind(buyer.id, serverId).first();
     buttons = view.reply_markup.inline_keyboard.flat();
-    assert.ok(buttons.some((button) => button.copy_text?.text === String(vpnOrder.total_price)));
+    assert.ok(buttons.some((button) => button.copy_text?.text === "170000"));
     assert.ok(buttons.some((button) => button.copy_text?.text === "6037-0000-0000-1234"));
+    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE user_id = ? AND vpn_server_id = ?").bind(buyer.id, serverId).first().then((row) => row.c), 0);
+    await handleMessage(h.env, makeMsg(buyer, "VPN-RECEIPT-TX"));
+    const vpnOrder = await h.DB.prepare("SELECT total_price, receipt_text FROM orders WHERE user_id = ? AND vpn_server_id = ?").bind(buyer.id, serverId).first();
+    assert.equal(vpnOrder.total_price, 170000);
+    assert.equal(vpnOrder.receipt_text, "VPN-RECEIPT-TX");
   } finally {
     h.restore();
   }
@@ -1953,15 +1991,12 @@ test("Card-transfer orders accept photo or tracking-code receipts and forward th
 
     await handleCallback(h.env, makeCb(buyer, "cfm:1:1:m:receiptphoto"));
     let view = h.calls.filter((call) => call.method === "editMessageText").at(-1).body;
-    const photoOrderId = Number((await h.DB.prepare("SELECT id FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(buyer.id).first()).id);
-    assert.ok(view.reply_markup.inline_keyboard.flat().some((button) => button.callback_data === `ord:receipt:${photoOrderId}`));
+    assert.match(view.text, /ثبت خرید پس از دریافت رسید/);
+    assert.equal(await h.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE user_id = ?").bind(buyer.id).first().then((row) => row.c), 0);
 
     h.clearCalls();
-    await handleCallback(h.env, makeCb(buyer, `ord:receipt:${photoOrderId}`));
-    view = h.calls.find((call) => call.method === "editMessageText").body;
-    assert.match(view.text, new RegExp(`#${photoOrderId}`));
     await handleMessage(h.env, makeMsg(buyer, "", { photo: [{ file_id: "ORDER_RECEIPT_PHOTO" }], caption: "TX-Photo-7788" }));
-
+    const photoOrderId = Number((await h.DB.prepare("SELECT id FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(buyer.id).first()).id);
     let stored = await h.DB.prepare("SELECT receipt_file_id, receipt_text FROM orders WHERE id = ?").bind(photoOrderId).first();
     assert.equal(stored.receipt_file_id, "ORDER_RECEIPT_PHOTO");
     assert.equal(stored.receipt_text, "TX-Photo-7788");
@@ -1979,10 +2014,9 @@ test("Card-transfer orders accept photo or tracking-code receipts and forward th
     assert.ok(h.calls.some((call) => call.method === "sendPhoto" && call.body.photo === "ORDER_RECEIPT_PHOTO"));
 
     await handleCallback(h.env, makeCb(buyer, "cfm:1:1:m:receipttext"));
-    const textOrderId = Number((await h.DB.prepare("SELECT id FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(buyer.id).first()).id);
-    await handleCallback(h.env, makeCb(buyer, `ord:receipt:${textOrderId}`));
     h.clearCalls();
     await handleMessage(h.env, makeMsg(buyer, "TRACKING-CODE-9911"));
+    const textOrderId = Number((await h.DB.prepare("SELECT id FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(buyer.id).first()).id);
     stored = await h.DB.prepare("SELECT receipt_file_id, receipt_text FROM orders WHERE id = ?").bind(textOrderId).first();
     assert.equal(stored.receipt_file_id, "");
     assert.equal(stored.receipt_text, "TRACKING-CODE-9911");

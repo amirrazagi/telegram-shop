@@ -52,7 +52,7 @@ import {
   truncate,
   userLink,
 } from "./utils.js";
-import { payMethodLabel, sendReferralCommissionNotification, statusLabel } from "./views.js";
+import { beginManualOrderCheckout, payMethodLabel, sendReferralCommissionNotification, statusLabel } from "./views.js";
 import { UNLIMITED_PLAN_PRICES, isUnlimitedVpnServer, volumeRetailPriceForServer, vpnUnlimitedPlanPrice } from "./vpn-pricing.js";
 
 const GB_PRESETS = [1, 5, 10, 20, 30, 50, 100, 150, 200, 300, 500, 1000];
@@ -371,6 +371,40 @@ async function handleVpnBuyConfirm(
   if (paymentMethod === "manual" && settings.manual_order_enabled !== "1") {
     await answerCb(t(lang, "no_payment_methods"), true);
     return;
+  }
+  if (paymentMethod === "manual") {
+    const server = await getVpnServer(env, serverId);
+    if (!server || Number(server.is_active) !== 1) {
+      await answerCb(t(lang, "vpn_server_not_found"), true);
+      return renderView(env, chatId, sourceMsg, t(lang, "vpn_server_not_found"), backKeyboard(lang, "menu:vpn"));
+    }
+    const unlimited = isUnlimitedVpnServer(server);
+    let totalPrice;
+    if (unlimited) {
+      if (!Number.isInteger(months) || months < 1 || months > 3 || !Number.isInteger(users) || users < 1 || users > 3 || gb !== 0 || days !== 0) {
+        await answerCb(t(lang, "vpn_server_not_found"), true);
+        return;
+      }
+      totalPrice = vpnUnlimitedPlanPrice(server, months, users, await loadVpnPricing(env));
+    } else {
+      if (!Number.isInteger(gb) || gb < Math.max(VPN_MIN_GB, Number(server.min_gb) || VPN_MIN_GB) || gb > Math.min(VPN_MAX_GB, Number(server.max_gb) || VPN_MAX_GB) ||
+          !Number.isInteger(days) || days < Math.max(VPN_MIN_DAYS, Number(server.min_days) || VPN_MIN_DAYS) || days > Math.min(VPN_MAX_DAYS, Number(server.max_days) || VPN_MAX_DAYS)) {
+        await answerCb(t(lang, "vpn_server_not_found"), true);
+        return;
+      }
+      totalPrice = calcVpnPrice(server, gb, days);
+    }
+    if (!Number.isSafeInteger(totalPrice) || totalPrice < 0) {
+      await answerCb(t(lang, "order_failed"), true);
+      return;
+    }
+    const label = unlimited
+      ? `${vpnServerTitle(server, lang)} (${t(lang, "vpn_month_users_line", { months: t(lang, "vpn_month_unit", { months }), users })})`
+      : `${vpnServerTitle(server, lang)} (${gb} GB • ${t(lang, "duration_days_unit", { days })})`;
+    await answerCb();
+    return beginManualOrderCheckout(env, settings, chatId, lang, from.id, sourceMsg, {
+      kind: "vpn", serverId, gb, days, months, users, nonce,
+    }, label, totalPrice);
   }
 
   let result;

@@ -32,6 +32,7 @@ import {
   listUserTopups,
   listWalletTransactions,
   placeOrder,
+  placeVpnOrder,
   setState,
 } from "./db.js";
 import { backKeyboard, kb, mainMenuKeyboard, paginationRow } from "./keyboards.js";
@@ -64,6 +65,24 @@ export function statusLabel(lang, status) {
 
 export function payMethodLabel(lang, method) {
   return t(lang, method === "wallet" ? "pay_method_wallet" : "pay_method_manual");
+}
+
+export async function beginManualOrderCheckout(env, settings, chatId, lang, userId, sourceMsg, draft, productLabel, totalPrice) {
+  await setState(env, userId, "order_receipt", 0, { draft: { ...draft, expectedTotalPrice: totalPrice } });
+  const payment = cardTransferDetails(settings, lang, totalPrice);
+  const rows = [...(payment.copyButtons || []), [{ text: t(lang, "cancel"), callback_data: "menu:main" }]];
+  return renderView(
+    env,
+    chatId,
+    sourceMsg,
+    t(lang, "order_receipt_checkout_prompt", {
+      product: esc(productLabel),
+      price: fmtPrice(totalPrice),
+      currency: esc(currencyLabel(settings, lang)),
+      payment_details: payment.details,
+    }),
+    kb(rows)
+  );
 }
 
 export function txTypeLabel(lang, type) {
@@ -517,6 +536,36 @@ export async function handleConfirmOrder(
   if (paymentMethod === "manual" && settings.manual_order_enabled !== "1") {
     await answerCb(t(lang, "no_payment_methods"), true);
     return;
+  }
+  if (paymentMethod === "manual") {
+    if (!Number.isInteger(qty) || qty < 1 || qty > MAX_ORDER_QTY) {
+      await answerCb(t(lang, "order_failed"), true);
+      return;
+    }
+    const product = await getProduct(env, productId);
+    const minQty = Math.max(1, Number(product?.min_qty) || 1);
+    if (!product || !product.is_active) {
+      await answerCb(t(lang, "product_not_found"), true);
+      return renderView(env, chatId, sourceMsg, t(lang, "product_not_found"), backKeyboard(lang, "menu:shop"));
+    }
+    if (qty < minQty) {
+      await answerCb(t(lang, "below_min_qty_toast", { min: minQty }), true);
+      const uRow = await getUser(env, from.id);
+      return showOrderConfirm(env, settings, chatId, lang, uRow, productId, minQty, sourceMsg);
+    }
+    if (Number(product.stock) < qty) {
+      await answerCb(t(lang, "out_of_stock_toast"), true);
+      return renderView(env, chatId, sourceMsg, t(lang, "out_of_stock"), backKeyboard(lang, "menu:shop"));
+    }
+    const totalPrice = Number(product.price) * qty;
+    if (!Number.isSafeInteger(totalPrice) || totalPrice < 0) {
+      await answerCb(t(lang, "order_failed"), true);
+      return;
+    }
+    await answerCb();
+    return beginManualOrderCheckout(env, settings, chatId, lang, from.id, sourceMsg, {
+      kind: "shop", productId, quantity: qty, nonce,
+    }, productName(product, lang), totalPrice);
   }
 
   let result;
@@ -1006,24 +1055,82 @@ async function handleOrderReceiptMessage(env, settings, msg, userRow, stateRow, 
     return true;
   }
 
-  const orderId = parseStrictInt(stateRow.data?.orderId, { min: 1 });
-  const order = orderId ? await getOrder(env, orderId) : null;
-  if (!order || Number(order.user_id) !== Number(userRow.id) || order.status !== "pending" || order.payment_method !== "manual" || Number(order.is_archived) === 1) {
-    await clearState(env, userRow.id);
-    await sendMessage(env, chatId, t(lang, "order_receipt_unavailable"), mainMenuKeyboard(env, settings, lang, userRow.id));
-    return true;
-  }
+  let orderId = parseStrictInt(stateRow.data?.orderId, { min: 1 });
+  let order = orderId ? await getOrder(env, orderId) : null;
+  const draft = stateRow.data?.draft;
+  if (draft && typeof draft === "object") {
+    let result;
+    try {
+      if (draft.kind === "shop") {
+        result = await placeOrder(env, {
+          userId: userRow.id,
+          productId: parseStrictInt(draft.productId, { min: 1 }),
+          quantity: parseStrictInt(draft.quantity, { min: 1, max: MAX_ORDER_QTY }),
+          paymentMethod: "manual",
+          nonce: String(draft.nonce || ""),
+          expectedTotalPrice: parseStrictInt(draft.expectedTotalPrice, { min: 0 }),
+          receiptFileId: photoFileId || "",
+          receiptText,
+        });
+      } else if (draft.kind === "vpn") {
+        result = await placeVpnOrder(env, {
+          userId: userRow.id,
+          serverId: parseStrictInt(draft.serverId, { min: 1 }),
+          gb: parseStrictInt(draft.gb, { min: 0 }),
+          days: parseStrictInt(draft.days, { min: 0 }),
+          months: parseStrictInt(draft.months, { min: 0 }),
+          users: parseStrictInt(draft.users, { min: 0 }),
+          paymentMethod: "manual",
+          nonce: String(draft.nonce || ""),
+          expectedTotalPrice: parseStrictInt(draft.expectedTotalPrice, { min: 0 }),
+          receiptFileId: photoFileId || "",
+          receiptText,
+        });
+      } else {
+        result = { ok: false, reason: "invalid_draft" };
+      }
+    } catch (error) {
+      console.error("manual order creation failed", error);
+      result = { ok: false, reason: "failed" };
+    }
+    if (!result?.ok && result?.reason === "duplicate" && result.orderId) {
+      const existing = await getOrder(env, result.orderId);
+      if (existing && Number(existing.user_id) === Number(userRow.id) && (existing.receipt_file_id || existing.receipt_text)) {
+        order = existing;
+      }
+    }
+    if (!order && result?.ok) {
+      orderId = result.orderId;
+      order = await getOrder(env, orderId);
+    }
+    if (!order || Number(order.user_id) !== Number(userRow.id) || order.status !== "pending" || order.payment_method !== "manual" || Number(order.is_archived) === 1 || (!order.receipt_file_id && !order.receipt_text)) {
+      await clearState(env, userRow.id);
+      const msgKey = result?.reason === "price_changed" ? "order_checkout_price_changed"
+        : result?.reason === "out_of_stock" ? "out_of_stock"
+        : result?.reason === "duplicate" ? "duplicate_order_toast" : "order_receipt_checkout_failed";
+      await sendMessage(env, chatId, t(lang, msgKey), mainMenuKeyboard(env, settings, lang, userRow.id));
+      return true;
+    }
+    orderId = order.id;
+  } else {
+    if (!order || Number(order.user_id) !== Number(userRow.id) || order.status !== "pending" || order.payment_method !== "manual" || Number(order.is_archived) === 1) {
+      await clearState(env, userRow.id);
+      await sendMessage(env, chatId, t(lang, "order_receipt_unavailable"), mainMenuKeyboard(env, settings, lang, userRow.id));
+      return true;
+    }
 
-  const saved = await attachOrderReceipt(env, {
-    orderId,
-    userId: userRow.id,
-    fileId: photoFileId || "",
-    receiptText,
-  });
-  if (!saved) {
-    await clearState(env, userRow.id);
-    await sendMessage(env, chatId, t(lang, "order_receipt_unavailable"), mainMenuKeyboard(env, settings, lang, userRow.id));
-    return true;
+    const saved = await attachOrderReceipt(env, {
+      orderId,
+      userId: userRow.id,
+      fileId: photoFileId || "",
+      receiptText,
+    });
+    if (!saved) {
+      await clearState(env, userRow.id);
+      await sendMessage(env, chatId, t(lang, "order_receipt_unavailable"), mainMenuKeyboard(env, settings, lang, userRow.id));
+      return true;
+    }
+    order = await getOrder(env, orderId);
   }
 
   await clearState(env, userRow.id);
@@ -1041,11 +1148,16 @@ async function handleOrderReceiptMessage(env, settings, msg, userRow, stateRow, 
     const receiptLine = receiptText
       ? t(adminLang, "order_receipt_text_admin", { text: esc(truncate(receiptText, 200)) })
       : "";
+    const durationLine = (order.vpn_months || 0) > 0
+      ? `\n${t(adminLang, "vpn_month_users_line", { months: t(adminLang, "vpn_month_unit", { months: order.vpn_months }), users: order.vpn_users })}`
+      : ((order.vpn_gb || 0) > 0 ? `\n${t(adminLang, "vpn_order_gb_line", { gb: order.vpn_gb })}` : "") +
+        ((order.duration_days || 0) > 0 ? `\n${t(adminLang, "product_duration_line", { days: order.duration_days })}` : "");
     const caption = t(adminLang, "order_receipt_admin", {
       id: orderId,
       customer: userLink(userRow.id, userRow.first_name, userRow.username),
       user_id: userRow.id,
       product: esc(productName(order, adminLang)),
+      duration_line: durationLine,
       price: fmtPrice(order.total_price),
       currency,
       receipt_text: receiptLine,

@@ -27,6 +27,7 @@ import {
   deleteTopupPermanently,
   deleteArchivedBatchPermanently,
   deleteAllArchivedRecords,
+  deleteAllOrdersPermanently,
   createCategory,
   createProduct,
   deleteCategorySafe,
@@ -819,6 +820,9 @@ async function showArchiveHub(env, settings, chatId, lang, sourceMsg = null) {
     [{ text: t(lang, "archive_photos_btn", { count: fmtPrice(s.archivedPhotos) }), callback_data: "adm:arcp:0" }],
     ...(s.archivedOrders > 0 || s.archivedTopups > 0
       ? [[{ text: t(lang, "archive_delete_all_btn"), callback_data: "adm:arcdelall" }]]
+      : []),
+    ...(s.activeOrders > 0 || s.archivedOrders > 0
+      ? [[{ text: t(lang, "archive_delete_orders_btn"), callback_data: "adm:orderwipe" }]]
       : []),
     [{ text: t(lang, "back"), callback_data: "menu:admin" }],
   ];
@@ -2176,6 +2180,32 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
   // ---- Archive & Reset ----
   if (data === "adm:arc") {
     await answerCb();
+    return showArchiveHub(env, settings, chatId, lang, sourceMsg);
+  }
+
+  if (data === "adm:orderwipe") {
+    const summary = await getArchiveSummary(env);
+    const total = summary.activeOrders + summary.archivedOrders;
+    if (!total) {
+      await answerCb(t(lang, "archive_delete_orders_nothing"), true);
+      return showArchiveHub(env, settings, chatId, lang, sourceMsg);
+    }
+    await answerCb();
+    return renderView(env, chatId, sourceMsg, t(lang, "archive_delete_orders_confirm", {
+      active: fmtPrice(summary.activeOrders),
+      archived: fmtPrice(summary.archivedOrders),
+      total: fmtPrice(total),
+    }), kb([
+      [{ text: t(lang, "yes_delete_all_orders"), callback_data: `adm:orderwipec:${total}` }],
+      [{ text: t(lang, "cancel"), callback_data: "adm:arc" }],
+    ]));
+  }
+  if (data.startsWith("adm:orderwipec:")) {
+    const expectedCount = parsePositiveId(data.slice("adm:orderwipec:".length));
+    const res = expectedCount ? await deleteAllOrdersPermanently(env, expectedCount) : { ok: false, reason: "invalid" };
+    const toastKey = res.ok ? "archive_deleted_orders_toast"
+      : res.reason === "changed" ? "archive_delete_orders_changed" : "archive_delete_orders_nothing";
+    await answerCb(t(lang, toastKey, { count: fmtPrice(res.deleted || 0) }), !res.ok);
     return showArchiveHub(env, settings, chatId, lang, sourceMsg);
   }
 
