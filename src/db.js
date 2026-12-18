@@ -20,13 +20,12 @@ async function loadVpnPricingFromDb(db) {
       if (Object.hasOwn(values, key) && Number.isSafeInteger(value) && value >= 0) values[key] = value;
     }
   }
-  const economy = { 1: {}, 2: {}, 3: {} };
+  const unlimited = { 1: {}, 2: {}, 3: {} };
   for (let months = 1; months <= 3; months++) {
-    for (let users = 1; users <= 3; users++) economy[months][users] = values[`economy_${months}_${users}`];
+    for (let users = 1; users <= 3; users++) unlimited[months][users] = values[`unlimited_${months}_${users}`];
   }
   return {
-    economy,
-    tunnel: { 1: values.tunnel_1, 2: values.tunnel_2, 3: values.tunnel_3 },
+    unlimited,
     volume: {
       economy: values.volume_economy,
       wireguard: values.volume_wireguard,
@@ -59,17 +58,12 @@ export async function saveVpnPrice(env, priceKey, value) {
   return true;
 }
 
-async function ensureDefaultEconomyServer(db) {
-  const seeded = await db.prepare("SELECT value FROM settings WHERE key = 'vpn_economy_default_seeded'").first();
-  if (seeded) return;
-  await db.prepare(
-    `INSERT INTO vpn_servers
-       (name_fa, name_en, flag, description_fa, description_en, server_type, price_per_user_month, price_per_gb, price_per_day, base_price, min_gb, max_gb, min_days, max_days, sort_order, is_active)
-     SELECT 'نامحدود اقتصادی', 'Unlimited Economy', '🌐', 'اشتراک نامحدود اقتصادی؛ تعرفه‌ها بر اساس مدت و تعداد کاربران نمایش داده می‌شوند.', 'Economy unlimited plan with fixed duration and user-count tariffs.', 'unlimited', 0, 0, 0, 0, 1, 1000, 1, 30,
-       (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM vpn_servers), 1
-     WHERE NOT EXISTS (SELECT 1 FROM vpn_servers WHERE server_type = 'unlimited' AND name_fa = 'نامحدود اقتصادی')`
-  ).run();
-  await db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('vpn_economy_default_seeded', '1')").run();
+async function retireLegacyUnlimitedServers(db) {
+  // Delete unused economy-unlimited rows; retain only rows referenced by order history.
+  await db.prepare(`DELETE FROM vpn_servers
+    WHERE server_type = 'unlimited'
+      AND NOT EXISTS (SELECT 1 FROM orders WHERE orders.vpn_server_id = vpn_servers.id)`).run();
+  await db.prepare("UPDATE vpn_servers SET is_active = 0 WHERE server_type = 'unlimited'").run();
 }
 
 async function applyMrcPanelVolumePrices(db) {
@@ -201,6 +195,9 @@ export async function ensureSchema(env) {
     const vpnTestCols = new Set((vpnTestColsRes?.results || []).map((r) => r.name));
     const vpnServerCols = new Set((vpnServerColsRes?.results || []).map((r) => r.name));
 
+    if (tables.has("settings")) {
+      await db.prepare("DELETE FROM settings WHERE key = 'vpn_economy_default_seeded' OR key LIKE 'vpn_price_economy_%' OR key LIKE 'vpn_price_tunnel_%'").run();
+    }
     const ready =
       REQUIRED_TABLES.every((name) => tables.has(name)) &&
       USER_V2_COLUMNS.every(([col]) => userCols.has(col)) &&
@@ -211,7 +208,7 @@ export async function ensureSchema(env) {
       VPN_SERVER_V3_COLUMNS.every(([col]) => vpnServerCols.has(col));
 
     if (ready) {
-      await ensureDefaultEconomyServer(db);
+      await retireLegacyUnlimitedServers(db);
       await applyMrcPanelVolumePrices(db);
       migratedDbs.add(db);
       return;
@@ -490,6 +487,8 @@ export async function ensureSchema(env) {
       }
     }
 
+    await retireLegacyUnlimitedServers(db);
+
     const indexes = [
       "CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by)",
       "CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)",
@@ -565,7 +564,6 @@ export async function ensureSchema(env) {
       }
     }
 
-    await ensureDefaultEconomyServer(db);
     await applyMrcPanelVolumePrices(db);
 
     migratedDbs.add(db);
@@ -726,6 +724,77 @@ export async function deleteUserAndData(env, userId) {
   ];
   await env.DB.batch(statements);
   return { ok: true };
+}
+
+async function refreshArchiveBatchStats(env, batchId) {
+  if (!env?.DB || !batchId) return;
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE archive_batches SET
+      orders_count = (SELECT COUNT(*) FROM orders WHERE archive_batch_id = ?),
+      orders_paid_count = (SELECT COUNT(*) FROM orders WHERE archive_batch_id = ? AND status = 'paid'),
+      orders_paid_sum = (SELECT COALESCE(SUM(total_price), 0) FROM orders WHERE archive_batch_id = ? AND status = 'paid'),
+      topups_count = (SELECT COUNT(*) FROM topup_requests WHERE archive_batch_id = ?),
+      topups_approved_count = (SELECT COUNT(*) FROM topup_requests WHERE archive_batch_id = ? AND status = 'approved'),
+      topups_approved_sum = (SELECT COALESCE(SUM(amount), 0) FROM topup_requests WHERE archive_batch_id = ? AND status = 'approved'),
+      receipt_photos_count = (SELECT COUNT(*) FROM topup_requests WHERE archive_batch_id = ? AND receipt_file_id IS NOT NULL AND receipt_file_id != '')
+      WHERE id = ?`).bind(batchId, batchId, batchId, batchId, batchId, batchId, batchId, batchId),
+    env.DB.prepare(`DELETE FROM archive_batches WHERE id = ?
+      AND NOT EXISTS (SELECT 1 FROM orders WHERE archive_batch_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM topup_requests WHERE archive_batch_id = ?)`).bind(batchId, batchId, batchId),
+  ]);
+}
+
+export async function deleteOrderPermanently(env, orderId) {
+  if (!env?.DB || !orderId) return { ok: false, reason: "no_db" };
+  const order = await env.DB.prepare("SELECT id, is_archived, archive_batch_id FROM orders WHERE id = ?").bind(orderId).first();
+  if (!order) return { ok: false, reason: "not_found" };
+  const result = await env.DB.prepare("DELETE FROM orders WHERE id = ?").bind(orderId).run();
+  if (Number(result?.meta?.changes || 0) !== 1) return { ok: false, reason: "not_found" };
+  if (Number(order.is_archived) === 1 && order.archive_batch_id) await refreshArchiveBatchStats(env, order.archive_batch_id);
+  return { ok: true, isArchived: Number(order.is_archived) === 1, batchId: order.archive_batch_id || 0 };
+}
+
+export async function deleteTopupPermanently(env, topupId) {
+  if (!env?.DB || !topupId) return { ok: false, reason: "no_db" };
+  const req = await env.DB.prepare("SELECT id, is_archived, archive_batch_id FROM topup_requests WHERE id = ?").bind(topupId).first();
+  if (!req) return { ok: false, reason: "not_found" };
+  const result = await env.DB.prepare("DELETE FROM topup_requests WHERE id = ?").bind(topupId).run();
+  if (Number(result?.meta?.changes || 0) !== 1) return { ok: false, reason: "not_found" };
+  if (Number(req.is_archived) === 1 && req.archive_batch_id) await refreshArchiveBatchStats(env, req.archive_batch_id);
+  return { ok: true, isArchived: Number(req.is_archived) === 1, batchId: req.archive_batch_id || 0 };
+}
+
+export async function deleteArchivedBatchPermanently(env, batchId) {
+  if (!env?.DB || !batchId) return { ok: false, reason: "no_db" };
+  const batch = await getArchiveBatch(env, batchId);
+  if (!batch) return { ok: false, reason: "not_found" };
+  const [orders, topups] = await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE is_archived = 1 AND archive_batch_id = ?").bind(batchId).first(),
+    env.DB.prepare("SELECT COUNT(*) AS c FROM topup_requests WHERE is_archived = 1 AND archive_batch_id = ?").bind(batchId).first(),
+  ]);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM orders WHERE is_archived = 1 AND archive_batch_id = ?").bind(batchId),
+    env.DB.prepare("DELETE FROM topup_requests WHERE is_archived = 1 AND archive_batch_id = ?").bind(batchId),
+    env.DB.prepare("DELETE FROM archive_batches WHERE id = ?").bind(batchId),
+  ]);
+  return { ok: true, ordersDeleted: Number(orders?.c || 0), topupsDeleted: Number(topups?.c || 0) };
+}
+
+export async function deleteAllArchivedRecords(env) {
+  if (!env?.DB) return { ok: false, reason: "no_db" };
+  const [orders, topups] = await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS c FROM orders WHERE is_archived = 1").first(),
+    env.DB.prepare("SELECT COUNT(*) AS c FROM topup_requests WHERE is_archived = 1").first(),
+  ]);
+  const ordersDeleted = Number(orders?.c || 0);
+  const topupsDeleted = Number(topups?.c || 0);
+  if (ordersDeleted === 0 && topupsDeleted === 0) return { ok: false, reason: "empty" };
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM orders WHERE is_archived = 1"),
+    env.DB.prepare("DELETE FROM topup_requests WHERE is_archived = 1"),
+    env.DB.prepare("DELETE FROM archive_batches"),
+  ]);
+  return { ok: true, ordersDeleted, topupsDeleted };
 }
 
 export async function clearTopupReceipt(env, topupId) {
@@ -2217,7 +2286,9 @@ export async function listVpnServers(
   { activeOnly = false, userId = null, dateKey = iranDateKey(), limit = 50, offset = 0 } = {}
 ) {
   if (!env.DB) return [];
-  const where = activeOnly ? "WHERE s.is_active = 1" : "";
+  const where = activeOnly
+    ? "WHERE s.is_active = 1 AND s.server_type != 'unlimited'"
+    : "WHERE s.server_type != 'unlimited'";
   const claimedExpr = userId
     ? `EXISTS (SELECT 1 FROM vpn_test_links l2 WHERE l2.used_by = ? AND l2.used_date = ? AND COALESCE(l2.claimed_server_id, 0) = s.id) AS claimed_today`
     : `0 AS claimed_today`;
@@ -2239,7 +2310,9 @@ export async function listVpnServers(
 
 export async function countVpnServers(env, { activeOnly = false } = {}) {
   if (!env.DB) return 0;
-  const where = activeOnly ? "WHERE is_active = 1" : "";
+  const where = activeOnly
+    ? "WHERE is_active = 1 AND server_type != 'unlimited'"
+    : "WHERE server_type != 'unlimited'";
   const row = await env.DB.prepare(`SELECT COUNT(*) AS c FROM vpn_servers ${where}`).first();
   return row?.c || 0;
 }
@@ -2323,7 +2396,7 @@ export async function createVpnServer(env, data) {
   const order = data.sort_order ?? (maxRow?.m || 0) + 1;
   const nameFa = String(data.name_fa || "").trim() || `سرور ${order}`;
   const nameEn = String(data.name_en || data.name_fa || "").trim() || `Server ${order}`;
-  const serverType = ["unlimited", "tunnel"].includes(data.server_type) ? data.server_type : "volume";
+  const serverType = data.server_type === "tunnel" ? "tunnel" : "volume";
   const pricing = await loadVpnPricingFromDb(env.DB);
   const retailPrice = volumeRetailPriceForServer({ server_type: serverType, name_fa: nameFa, name_en: nameEn }, pricing.volume);
   const { meta } = await env.DB.prepare(
@@ -2671,7 +2744,7 @@ export async function placeVpnOrder(env, {
   let totalPrice;
   if (unlimited) {
     if (!Number.isInteger(months) || months < 1 || months > 3) return { ok: false, reason: "invalid_months" };
-    if (server.server_type === "tunnel" ? users !== 1 : (!Number.isInteger(users) || users < 1 || users > 3)) {
+    if (!Number.isInteger(users) || users < 1 || users > 3) {
       return { ok: false, reason: "invalid_users" };
     }
     if (gb !== 0 || days !== 0) return { ok: false, reason: "invalid_plan" };

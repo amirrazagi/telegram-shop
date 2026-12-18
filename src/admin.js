@@ -23,6 +23,10 @@ import {
   countWalletTransactions,
   clearTopupReceipt,
   deleteUserAndData,
+  deleteOrderPermanently,
+  deleteTopupPermanently,
+  deleteArchivedBatchPermanently,
+  deleteAllArchivedRecords,
   createCategory,
   createProduct,
   deleteCategorySafe,
@@ -609,6 +613,7 @@ async function showAdminOrderDetail(env, settings, chatId, lang, orderId, source
   if (o.receipt_file_id) {
     rows.push([{ text: t(lang, "admin_view_receipt_btn"), callback_data: `adm:orp:${o.id}` }]);
   }
+  rows.push([{ text: t(lang, "btn_delete_order_permanent"), callback_data: `adm:orderdel:${o.id}:0:0` }]);
   if (isArchived) {
     if (o.status === "paid") {
       rows.push([
@@ -729,7 +734,7 @@ async function showAdminTopupDetail(env, settings, chatId, lang, topupId, source
       })
     : "";
   const fullText = archiveBanner + text;
-  const rows = [];
+  const rows = [[{ text: t(lang, "btn_delete_topup_permanent"), callback_data: `adm:topdel:${req.id}` }]];
   if (req.receipt_file_id || req.receipt_text) {
     rows.push([{ text: t(lang, "btn_delete_receipt"), callback_data: `adm:trdel:${req.id}` }]);
   }
@@ -812,6 +817,9 @@ async function showArchiveHub(env, settings, chatId, lang, sourceMsg = null) {
       { text: t(lang, "archive_all_topups_btn", { count: fmtPrice(s.archivedTopups) }), callback_data: "adm:arct:0:0" },
     ],
     [{ text: t(lang, "archive_photos_btn", { count: fmtPrice(s.archivedPhotos) }), callback_data: "adm:arcp:0" }],
+    ...(s.archivedOrders > 0 || s.archivedTopups > 0
+      ? [[{ text: t(lang, "archive_delete_all_btn"), callback_data: "adm:arcdelall" }]]
+      : []),
     [{ text: t(lang, "back"), callback_data: "menu:admin" }],
   ];
   return renderView(env, chatId, sourceMsg, text, kb(rows));
@@ -903,6 +911,9 @@ async function showArchiveBatchDetail(env, settings, chatId, lang, batchId, sour
     rows.push([{ text: t(lang, "archive_all_topups_btn", { count: fmtPrice(b.topups_count) }), callback_data: `adm:arct:${b.id}:0` }]);
   }
   rows.push([{ text: t(lang, "archive_restore_batch_btn"), callback_data: `adm:arcu:${b.id}` }]);
+  if (b.orders_count > 0 || b.topups_count > 0) {
+    rows.push([{ text: t(lang, "archive_delete_batch_btn"), callback_data: `adm:arcdel:${b.id}` }]);
+  }
   rows.push([{ text: t(lang, "back"), callback_data: "adm:arcb:0" }]);
   return renderView(env, chatId, sourceMsg, text, kb(rows));
 }
@@ -984,7 +995,13 @@ async function showArchivedOrderDetail(env, settings, chatId, lang, orderId, bat
       refund_line: o.refunded ? t(lang, "order_refunded_line") : "",
     });
 
-  const rows = [];
+  const rows = [[{
+    text: t(lang, "btn_delete_order_permanent"),
+    callback_data: `adm:orderdel:${o.id}:${batchId}:${page}`,
+  }]];
+  if (o.receipt_file_id) {
+    rows.push([{ text: t(lang, "admin_view_receipt_btn"), callback_data: `adm:orp:${o.id}` }]);
+  }
   if (o.status === "paid") {
     rows.push([
       {
@@ -1069,7 +1086,10 @@ async function showArchivedTopupDetail(env, settings, chatId, lang, topupId, src
     });
 
   const fullText = body(400);
-  const rows = [];
+  const rows = [[{ text: t(lang, "btn_delete_topup_permanent"), callback_data: `adm:topdel:${req.id}` }]];
+  if (req.receipt_file_id || req.receipt_text) {
+    rows.push([{ text: t(lang, "btn_delete_receipt"), callback_data: `adm:trdel:${req.id}` }]);
+  }
   if (req.status === "approved") {
     rows.push([{ text: t(lang, "btn_send_user_file"), callback_data: `adm:usend:${req.user_id}:t:${req.id}` }]);
   }
@@ -1379,9 +1399,8 @@ async function showVpnPriceManagement(env, settings, chatId, lang, sourceMsg = n
     items.push([key, pricing.volume[profile]]);
   }
   for (let months = 1; months <= 3; months++) {
-    for (let users = 1; users <= 3; users++) items.push([`economy_${months}_${users}`, pricing.economy[months][users]]);
+    for (let users = 1; users <= 3; users++) items.push([`unlimited_${months}_${users}`, pricing.unlimited[months][users]]);
   }
-  for (let months = 1; months <= 3; months++) items.push([`tunnel_${months}`, pricing.tunnel[months]]);
   const rows = items.map(([key, price]) => [{
     text: t(lang, "price_vpn_item", { label: t(lang, `price_label_${key}`), price: `${fmtPrice(price)} ${currencyLabel(settings, lang)}` }),
     callback_data: `adm:pricevpn:${key}`,
@@ -1491,8 +1510,7 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
     const pricing = await loadVpnPricing(env);
     const validKey = key.startsWith("volume_")
       ? Object.hasOwn(pricing.volume, key.slice(7))
-      : key.startsWith("tunnel_") ? ["1", "2", "3"].includes(key.slice(7))
-        : /^economy_[1-3]_[1-3]$/.test(key);
+      : /^unlimited_[1-3]_[1-3]$/.test(key);
     if (!validKey) {
       await answerCb();
       return showVpnPriceManagement(env, settings, chatId, lang, sourceMsg);
@@ -1855,7 +1873,10 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
       currency: esc(currencyLabel(settings, lang)),
       receipt_text: receiptText,
     });
-    const rows = [];
+    const rows = [[{
+      text: t(lang, "btn_delete_order_permanent"),
+      callback_data: `adm:orderdel:${order.id}:0:0`,
+    }]];
     if (order.status === "pending") {
       rows.push([{ text: t(lang, "btn_approve_and_deliver"), callback_data: `adm:opayd:${order.id}` }]);
       rows.push([
@@ -1865,6 +1886,39 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
     }
     rows.push([{ text: t(lang, "view_order_btn", { id: order.id }), callback_data: `adm:o:${order.id}` }]);
     return sendPhoto(env, chatId, order.receipt_file_id, caption, kb(rows));
+  }
+
+  if (data.startsWith("adm:orderdel:")) {
+    const parts = data.split(":");
+    const id = parsePositiveId(parts[2]);
+    const batchId = parsePage(parts[3]);
+    const page = parsePage(parts[4]);
+    const order = id ? await getOrder(env, id) : null;
+    if (!order) {
+      await answerCb(t(lang, "unknown_action"), true);
+      return showAdminOrders(env, settings, chatId, lang, "a", 0, sourceMsg);
+    }
+    await answerCb();
+    const cancelCb = Number(order.is_archived) === 1 ? `adm:ao:${id}:${batchId}:${page}` : `adm:o:${id}`;
+    return renderView(env, chatId, sourceMsg, t(lang, "delete_order_permanent_confirm", { id }), kb([
+      [{ text: t(lang, "yes_delete_order_permanent"), callback_data: `adm:orderdelc:${id}:${batchId}:${page}` }],
+      [{ text: t(lang, "cancel"), callback_data: cancelCb }],
+    ]));
+  }
+  if (data.startsWith("adm:orderdelc:")) {
+    const parts = data.split(":");
+    const id = parsePositiveId(parts[2]);
+    const batchId = parsePage(parts[3]);
+    const page = parsePage(parts[4]);
+    const res = id ? await deleteOrderPermanently(env, id) : { ok: false };
+    await answerCb(t(lang, res.ok ? "order_deleted_permanent" : "unknown_action"), !res.ok);
+    if (res.isArchived) {
+      const batch = res.batchId ? await getArchiveBatch(env, res.batchId) : null;
+      return batch
+        ? showArchiveBatchDetail(env, settings, chatId, lang, res.batchId, sourceMsg)
+        : showArchivedOrders(env, settings, chatId, lang, 0, page, sourceMsg);
+    }
+    return showAdminOrders(env, settings, chatId, lang, "a", 0, sourceMsg);
   }
 
   if (data.startsWith("adm:o:")) {
@@ -1997,6 +2051,32 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
     return showAdminTopupDetail(env, settings, chatId, lang, id, sourceMsg);
   }
 
+  if (data.startsWith("adm:topdel:")) {
+    const id = parsePositiveId(data.slice("adm:topdel:".length));
+    const req = id ? await getTopupRequest(env, id) : null;
+    if (!req) {
+      await answerCb(t(lang, "unknown_action"), true);
+      return showAdminTopups(env, settings, chatId, lang, "p", 0, sourceMsg);
+    }
+    await answerCb();
+    return renderView(env, chatId, sourceMsg, t(lang, "delete_topup_permanent_confirm", { id }), kb([
+      [{ text: t(lang, "yes_delete_topup_permanent"), callback_data: `adm:topdelc:${id}` }],
+      [{ text: t(lang, "cancel"), callback_data: `adm:t:${id}` }],
+    ]));
+  }
+  if (data.startsWith("adm:topdelc:")) {
+    const id = parsePositiveId(data.slice("adm:topdelc:".length));
+    const res = id ? await deleteTopupPermanently(env, id) : { ok: false };
+    await answerCb(t(lang, res.ok ? "topup_deleted_permanent" : "unknown_action"), !res.ok);
+    if (res.isArchived) {
+      const batch = res.batchId ? await getArchiveBatch(env, res.batchId) : null;
+      return batch
+        ? showArchiveBatchDetail(env, settings, chatId, lang, res.batchId, sourceMsg)
+        : showArchivedTopups(env, settings, chatId, lang, { batchId: 0, photosOnly: false, page: 0 }, sourceMsg);
+    }
+    return showAdminTopups(env, settings, chatId, lang, "p", 0, sourceMsg);
+  }
+
   if (data.startsWith("adm:trdel:")) {
     await answerCb();
     const id = parsePositiveId(data.slice("adm:trdel:".length));
@@ -2096,6 +2176,52 @@ export async function handleAdminCallback(env, settings, cb, lang, data, answerC
   // ---- Archive & Reset ----
   if (data === "adm:arc") {
     await answerCb();
+    return showArchiveHub(env, settings, chatId, lang, sourceMsg);
+  }
+
+  if (data === "adm:arcdelall") {
+    const summary = await getArchiveSummary(env);
+    if (!summary.archivedOrders && !summary.archivedTopups) {
+      await answerCb(t(lang, "archive_delete_nothing"), true);
+      return showArchiveHub(env, settings, chatId, lang, sourceMsg);
+    }
+    await answerCb();
+    return renderView(env, chatId, sourceMsg, t(lang, "archive_delete_all_confirm", {
+      orders: fmtPrice(summary.archivedOrders),
+      topups: fmtPrice(summary.archivedTopups),
+    }), kb([
+      [{ text: t(lang, "yes_delete_archived_all"), callback_data: "adm:arcdelallc" }],
+      [{ text: t(lang, "cancel"), callback_data: "adm:arc" }],
+    ]));
+  }
+  if (data === "adm:arcdelallc") {
+    const res = await deleteAllArchivedRecords(env);
+    await answerCb(t(lang, res.ok ? "archive_deleted_all_toast" : "archive_delete_nothing"), !res.ok);
+    return showArchiveHub(env, settings, chatId, lang, sourceMsg);
+  }
+  if (data.startsWith("adm:arcdel:")) {
+    const id = parsePositiveId(data.slice("adm:arcdel:".length));
+    const batch = id ? await getArchiveBatch(env, id) : null;
+    if (!batch) {
+      await answerCb(t(lang, "unknown_action"), true);
+      return showArchiveBatches(env, settings, chatId, lang, 0, sourceMsg);
+    }
+    await answerCb();
+    return renderView(env, chatId, sourceMsg, t(lang, "archive_delete_batch_confirm", {
+      id,
+      orders: fmtPrice(batch.orders_count),
+      topups: fmtPrice(batch.topups_count),
+    }), kb([
+      [{ text: t(lang, "yes_delete_archived_batch"), callback_data: `adm:arcdelc:${id}` }],
+      [{ text: t(lang, "cancel"), callback_data: `adm:arcbd:${id}` }],
+    ]));
+  }
+  if (data.startsWith("adm:arcdelc:")) {
+    const id = parsePositiveId(data.slice("adm:arcdelc:".length));
+    const res = id ? await deleteArchivedBatchPermanently(env, id) : { ok: false };
+    await answerCb(res.ok
+      ? t(lang, "archive_deleted_batch_toast", { id, orders: res.ordersDeleted, topups: res.topupsDeleted })
+      : t(lang, "unknown_action"), !res.ok);
     return showArchiveHub(env, settings, chatId, lang, sourceMsg);
   }
 

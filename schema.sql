@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS vpn_servers (
   flag           TEXT DEFAULT '🌐',
   description_fa TEXT DEFAULT '',
   description_en TEXT DEFAULT '',
-  server_type    TEXT NOT NULL DEFAULT 'volume', -- volume | unlimited (economy) | tunnel (fixed single-user tariffs)
+  server_type    TEXT NOT NULL DEFAULT 'volume', -- volume | unlimited (legacy; retired) | tunnel (active unlimited plans)
   price_per_user_month INTEGER NOT NULL DEFAULT 0, -- unlimited plan price per user per month
   price_per_gb   INTEGER NOT NULL DEFAULT 3000,
   price_per_day  INTEGER NOT NULL DEFAULT 0,
