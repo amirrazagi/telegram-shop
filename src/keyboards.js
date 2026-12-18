@@ -27,6 +27,10 @@ export function langKeyboard() {
 
 export function mainMenuKeyboard(env, settings, lang, userId) {
   const rows = [];
+  const miniAppUrl = String(env?.MINI_APP_URL || "");
+  if (/^https:\/\//i.test(miniAppUrl)) {
+    rows.push([{ text: t(lang, "miniapp_open"), web_app: { url: miniAppUrl } }]);
+  }
   if (settings.vpn_enabled !== "0") {
     rows.push([{ text: t(lang, "vpn_menu_btn"), callback_data: "menu:vpn" }]);
   }

@@ -6,6 +6,11 @@ main = "src/index.js"
 compatibility_date = "2024-11-01"
 workers_dev = true
 
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
 # --- Cloudflare D1 Database ---
 [[d1_databases]]
 binding = "DB"
@@ -23,5 +28,7 @@ database_id = "a64a906d-5911-4829-a0ee-ed772ca002f6"
 [vars]
 SHOP_NAME_FA = "فروشگاه من 🛍️"
 SHOP_NAME_EN = "My Shop 🛍️"
+# Set this to the deployed HTTPS URL to expose the Mini App launch button in /start.
+# MINI_APP_URL = "https://your-worker-domain.example/miniapp"
+# BOT_USERNAME = "your_bot_username_without_@"  # optional; auto-detected through getMe
 # SUPPORT_USERNAME = "your_support_username_without_@"
-# BOT_USERNAME = "your_bot_username_without_@"  # optional: auto-detected via getMe
