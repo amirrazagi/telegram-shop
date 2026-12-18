@@ -56,6 +56,7 @@ import {
 } from "./views.js";
 import { handleAdminCallback, handleAdminStateMessage, showAdminPanel } from "./admin.js";
 import { handleVpnUserCallback, handleVpnUserStateMessage, showVpnHome } from "./vpn.js";
+import { handleMiniAppApiRequest } from "./miniapp-api.js";
 
 /**
  * Map legacy v1 callback_data strings so buttons on older messages already
@@ -428,6 +429,17 @@ function extractSetupSecret(request) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+
+    if (url.pathname.startsWith("/api/miniapp/")) {
+      return handleMiniAppApiRequest(request, env);
+    }
+
+    if (url.pathname === "/miniapp" || url.pathname === "/miniapp/") {
+      if (!env.ASSETS) return new Response("Mini App assets are not configured", { status: 503 });
+      if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET, HEAD" } });
+      const assetUrl = new URL("/", url);
+      return env.ASSETS.fetch(new Request(assetUrl, request));
+    }
 
     // Minimal public status responses (avoid leaking config/endpoint details)
     if (url.pathname === "/" && request.method === "GET") {
