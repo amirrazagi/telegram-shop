@@ -17,7 +17,7 @@ import {
   upsertUser,
 } from "./db.js";
 import { backKeyboard, kb, langKeyboard, mainMenuKeyboard } from "./keyboards.js";
-import { createCallbackAnswerer, renderView, sendMessage, tg } from "./telegram.js";
+import { createCallbackAnswerer, renderView, sendMessage, setMiniAppMenuButton, tg } from "./telegram.js";
 import {
   esc,
   isAdmin,
@@ -128,6 +128,9 @@ export async function handleMessage(env, msg) {
   // `/start` clears any lingering multi-step state so users/admins never get stuck
   if (parsed?.cmd === "/start") {
     await clearState(env, from.id);
+    if (env.MINI_APP_URL) {
+      await setMiniAppMenuButton(env, chatId, env.MINI_APP_URL, t(lang, "miniapp_open"));
+    }
 
     // Deep-link language switch: /start fa | /start en
     const lowArg = parsed.arg.toLowerCase();
